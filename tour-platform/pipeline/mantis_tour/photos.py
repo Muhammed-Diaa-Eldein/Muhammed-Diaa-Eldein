@@ -82,6 +82,49 @@ def list_photos(folder: str | Path) -> list[Photo]:
     return photos
 
 
+def apply_capture(photos: list[Photo], capture_path: str | Path) -> str | None:
+    """Use the phone app's capture record for the photo times and their order.
+
+    The app writes capture.json: for every photo, the phone's clock at the moment the camera
+    accepted the shot, to the millisecond. That is better than the time in the file name, which
+    is the camera's clock rounded to a second. It is used only when every photo in the folder is
+    in the record, so two clocks are never mixed. Returns a sentence for the build log, or None
+    when there is no usable record.
+    """
+    import json
+
+    try:
+        record = json.loads(Path(capture_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("format") != "mantis-capture":
+        return None
+    kept: dict[str, tuple[int, float]] = {}
+    for stop in record.get("stops") or []:
+        if not isinstance(stop, dict) or stop.get("status", "KEPT") != "KEPT" or not stop.get("fileName"):
+            continue
+        stamp = stop.get("accepted") or stop.get("requested") or {}
+        ms = stamp.get("wallMs") if isinstance(stamp, dict) else None
+        if not isinstance(ms, (int, float)):
+            continue
+        name = str(stop["fileName"])
+        entry = (int(stop.get("id", len(kept))), float(ms) / 1000.0)
+        kept[name.lower()] = entry
+        kept.setdefault(Path(name).stem.lower(), entry)      # a photo stitched at the office keeps its stem
+    found = [kept.get(ph.name.lower()) or kept.get(ph.path.stem.lower()) for ph in photos]
+    if not photos or any(f is None for f in found):
+        missing = sum(f is None for f in found)
+        return (f"capture.json does not list {missing} of the {len(photos)} photos, "
+                f"so the times in the file names are used instead")
+    if len({f[0] for f in found}) != len(found):
+        return "capture.json names the same stop for two photos, so the times in the file names are used instead"
+    for ph, (_order, t) in zip(photos, found):
+        ph.camera_time = t
+    order = {id(ph): f[0] for ph, f in zip(photos, found)}
+    photos.sort(key=lambda ph: order[id(ph)])
+    return f"photo times and order taken from the phone's capture record ({len(photos)} photos)"
+
+
 # ---------------------------------------------------------------- matching
 
 def match_by_order(photos: list[Photo], stops: list[Stop], t_start: float = 0.0) -> MatchReport:

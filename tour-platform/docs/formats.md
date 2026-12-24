@@ -9,10 +9,11 @@ counter-clockwise from the +X axis when seen from above.
 |---|---|---|
 | `trajectory.txt` | Yes | One pose per line: `time x y z qx qy qz qw`. Spaces, tabs or commas. Lines starting with `#` are skipped. |
 | `photos/` | Yes | Stitched 360 photos (JPG or PNG), twice as wide as they are high. |
-| `cloud.ply` | No | Point cloud, PLY (text or binary), with optional `red green blue`. `cloud.las`, `cloud.laz` and `cloud.xyz` text also work. |
+| `cloud.ply` | No | Point cloud, PLY (text or binary), with optional `red green blue`. `cloud.las`, `cloud.laz`, `cloud.pcd`, `cloud.e57` and `cloud.xyz` text also work. |
 | `marks.txt` | No | One scanner-clock time per line, one per photo stop. |
 | `rig.json` | No | See below. |
 | `job.json` | No | `title`, `client`, and `labels` (a room name per photo file). |
+| `capture.json` | No | Written by the phone app. When every photo in `photos/` is listed in it, the photo times and their order come from the phone's clock (to the millisecond) and not from the file names. |
 | `annotations.json` | No | Notes and settings to start the tour with. Copied into the tour only when the tour has none, so a rebuild never overwrites the owner's work. |
 
 ### rig.json

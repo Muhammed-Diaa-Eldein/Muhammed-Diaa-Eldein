@@ -87,9 +87,15 @@ The setting is copied into a job when the job is created.
 3. Build the tour by time and check that each photo sits where it was taken. If it
    does, nothing else is needed.
 
-## A better way, for later
+## What the office does with capture.json
 
-The pipeline could read `capture.json` directly: it has a precise phone time for every
-photo (better than the camera's whole seconds) and the order. With the scanner-start
-tap that gives marks in scanner time with no guessing about the camera's clock. This
-needs a small addition to the pipeline, which is outside this app.
+The pipeline reads `capture.json` itself. When every photo in the job's `photos/`
+folder is listed in it, the photo times (the phone's clock when the camera accepted the
+shot, to the millisecond) and the order of the photos come from the record, and not from
+the whole seconds in the file names. The clock difference to the scanner is then worked
+out from the pattern of stops, as before. If even one photo is missing from the record,
+the file names are used for all of them, so two clocks are never mixed. The build log
+says which was used ("Phone record: ...").
+
+The scanner-start tap is recorded but not used for matching yet: a tap by hand is a
+second or two off, and the pattern of stops is more exact.

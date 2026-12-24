@@ -34,7 +34,7 @@ from .cloud import Occupancy, ceiling_height, floor_height, read_cloud, thin, wr
 from .depth import depth_from_cloud, open_view, perspective_view, write_depth_png
 from .floorplan import make_floor_colour, make_floorplan
 from .links import build_links
-from .photos import MatchError, list_photos, match_by_marks, match_by_order, match_by_time, read_marks
+from .photos import MatchError, apply_capture, list_photos, match_by_marks, match_by_order, match_by_time, read_marks
 from .rig import Rig
 from .stops import describe, find_stops
 from .tiles import make_tiles
@@ -90,6 +90,10 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
     photos = list_photos(photo_dir)
     if not photos:
         raise BuildError(f"The photos folder {photo_dir} is empty.")
+    if (job / "capture.json").is_file():
+        said = apply_capture(photos, job / "capture.json")
+        if said:
+            log(f"Phone record: {said}")
     marks_path = _find(job, ["marks.txt", "controlpoint.txt"])
     mode = match
     if mode == "auto":
