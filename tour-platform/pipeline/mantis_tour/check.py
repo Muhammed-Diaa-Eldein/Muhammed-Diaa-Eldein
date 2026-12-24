@@ -33,7 +33,7 @@ from .stops import find_stops
 from .trajectory import Trajectory, TrajectoryError, read_tum, write_tum
 
 PATH_NAMES = ["trajectory.txt", "trajectory.tum", "traj.txt", "poses.txt"]
-CLOUD_NAMES = ["cloud.ply", "cloud.laz", "cloud.las", "cloud.xyz", "pointcloud.ply"]
+CLOUD_NAMES = ["cloud.ply", "cloud.laz", "cloud.las", "cloud.pcd", "cloud.e57", "cloud.xyz", "pointcloud.ply"]
 MARK_NAMES = ["marks.txt", "controlpoint.txt"]
 KNOWN_CAMERAS = {15520: "Insta360 X6 full size", 11904: "Insta360 X5 full size", 7680: "8K export"}
 
@@ -269,6 +269,24 @@ def _cloud_header(path: Path) -> dict:
                 elif parts[0] == "end_header":
                     break
         info["colour"] = {"red", "green", "blue"} <= set(names)
+    elif suffix == ".pcd":
+        with path.open("rb") as fh:
+            for _ in range(30):
+                parts = fh.readline().decode("ascii", "replace").split()
+                if not parts:
+                    continue
+                if parts[0] == "FIELDS":
+                    info["colour"] = "rgb" in parts or "rgba" in parts
+                elif parts[0] == "POINTS":
+                    info["points"] = int(parts[1])
+                elif parts[0] == "DATA":
+                    break
+    elif suffix == ".e57":
+        import pye57
+        e57 = pye57.E57(str(path))
+        headers = [e57.get_header(i) for i in range(e57.scan_count)]
+        info["points"] = int(sum(h.point_count for h in headers))
+        info["colour"] = all("colorRed" in h.point_fields for h in headers)
     elif suffix in (".las", ".laz"):
         import laspy
         with laspy.open(path) as fh:
@@ -417,10 +435,10 @@ def check_job(job: str | Path, *, min_stop: float = 6.0) -> Report:
     # --- the point cloud
     cloud_path = _find(job, CLOUD_NAMES)
     if cloud_path is None:
-        e57 = [p.name for p in job.iterdir() if p.suffix.lower() == ".e57"]
+        other = [p.name for p in job.iterdir() if p.suffix.lower() in (".ply", ".las", ".laz", ".pcd", ".e57")]
         add("note", "cloud", "no point cloud, so the tour will have no dollhouse, floor plan or measuring"
-            + (f". {e57[0]} is an E57 file: export it as PLY, LAS or LAZ instead." if e57 else
-               ". Expected cloud.ply, cloud.las or cloud.laz."))
+            + (f". There is {other[0]}: rename it to cloud{Path(other[0]).suffix.lower()} if it is this scan's cloud."
+               if other else ". Expected cloud.ply, cloud.las, cloud.laz, cloud.pcd or cloud.e57."))
     else:
         try:
             info = _cloud_header(cloud_path)

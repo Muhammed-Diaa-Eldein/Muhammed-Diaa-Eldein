@@ -135,7 +135,7 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
 
     # 4. the point cloud: floor height, links, floor plan, viewer copy
     out.mkdir(parents=True, exist_ok=True)
-    cloud_path = _find(job, ["cloud.ply", "cloud.laz", "cloud.las", "cloud.xyz", "pointcloud.ply"])
+    cloud_path = _find(job, ["cloud.ply", "cloud.laz", "cloud.las", "cloud.pcd", "cloud.e57", "cloud.xyz", "pointcloud.ply"])
     occupancy = None
     cloud = None
     floor_z = float(positions[:, 2].min() - 1.5)

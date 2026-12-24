@@ -9,3 +9,5 @@ xatlas>=0.0.9
 # LAS and LAZ point clouds
 laspy>=2.5
 lazrs>=0.6
+# E57 point clouds (optional: only needed when a cloud arrives as .e57)
+pye57>=0.4

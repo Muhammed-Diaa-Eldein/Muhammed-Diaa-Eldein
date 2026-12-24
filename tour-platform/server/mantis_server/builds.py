@@ -159,6 +159,7 @@ class BuildQueue:
             log.write(f"Build of {client} / {apartment}, started {datetime.now().astimezone():%Y-%m-%d %H:%M:%S %z}\n")
             log.write("Command: " + " ".join(command) + "\n\n")
             log.flush()
+            found = self._look_over(job_dir, env, log)
             with self._lock:
                 if not self._cancel and not self._closing:
                     self._process = subprocess.Popen(
@@ -196,7 +197,9 @@ class BuildQueue:
         elif timed_out:
             error = f"The build took longer than {s.build_timeout_hours:g} hours and was stopped."
         elif code != 0 or not (staged / "tour.json").exists():
-            error = self._reason(log_path) or f"The build stopped with an error (code {code})."
+            # what the look over the files found is usually the clearer explanation
+            error = (" ".join(found)[:600] if found else None) \
+                or self._reason(log_path) or f"The build stopped with an error (code {code})."
         else:
             try:
                 self._finish_tour(staged, client, apartment, job_dir)
@@ -211,6 +214,27 @@ class BuildQueue:
         else:
             note(f"\nDone in {took:.0f} s. The tour is live.")
             self.db.update_job(client, apartment, status="built", error=None, finished_at=time.time())
+
+    def _look_over(self, job_dir: Path, env: dict, log) -> list[str]:
+        """Write what `mantis_tour.check` says about the job at the top of the log; return its problems.
+
+        It never stops a build: the build itself decides whether it can go on.
+        """
+        try:
+            done = subprocess.run(
+                [self.settings.python, "-m", "mantis_tour.check", str(job_dir), "--json"],
+                cwd=self.settings.pipeline, env=env, capture_output=True, text=True, encoding="utf-8",
+                timeout=600, stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            findings = json.loads(done.stdout)["findings"]
+        except Exception:                     # an older pipeline without the checker, or a fault in it
+            return []
+        log.write("A look over the files:\n")
+        for f in findings:
+            mark = {"ok": "  ok     ", "note": "  note   ", "problem": "  PROBLEM"}.get(f.get("level"), "  ")
+            log.write(f"{mark} {f.get('about', '')}: {f.get('text', '')}\n")
+        log.write("\n")
+        log.flush()
+        return [f["text"] for f in findings if f.get("level") == "problem"]
 
     @staticmethod
     def _reason(log_path: Path) -> str | None:

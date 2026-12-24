@@ -179,3 +179,27 @@ def test_reads_las(tmp_path):
     las.write(str(tmp_path / "cloud.las"))
     cloud = read_cloud(tmp_path / "cloud.las")
     assert np.abs(cloud.xyz - xyz).max() < 2e-3 and (cloud.rgb == 200).all()
+
+
+def test_reads_pcd_and_e57(tmp_path):
+    """The same small cloud, written as PCD and as E57, comes back with its points and colours."""
+    from mantis_tour.cloud import read_cloud
+    rng = np.random.default_rng(3)
+    xyz = rng.uniform(-3, 3, (500, 3))
+    rgb = rng.integers(0, 256, (500, 3), dtype=np.uint8)
+
+    o3d = pytest.importorskip("open3d")
+    pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz))
+    pc.colors = o3d.utility.Vector3dVector(rgb / 255.0)
+    for name, kw in (("binary.pcd", {}), ("ascii.pcd", {"write_ascii": True}), ("packed.pcd", {"compressed": True})):
+        o3d.io.write_point_cloud(str(tmp_path / name), pc, **kw)
+        got = read_cloud(tmp_path / name)
+        assert np.abs(got.xyz - xyz).max() < 1e-4 and np.abs(got.rgb.astype(int) - rgb).max() <= 1
+
+    pye57 = pytest.importorskip("pye57")
+    e57 = pye57.E57(str(tmp_path / "cloud.e57"), mode="w")
+    e57.write_scan_raw({"cartesianX": xyz[:, 0], "cartesianY": xyz[:, 1], "cartesianZ": xyz[:, 2],
+                        "colorRed": rgb[:, 0], "colorGreen": rgb[:, 1], "colorBlue": rgb[:, 2]})
+    e57.close()
+    got = read_cloud(tmp_path / "cloud.e57")
+    assert len(got) == 500 and np.abs(got.xyz - xyz).max() < 1e-4 and np.abs(got.rgb.astype(int) - rgb).max() == 0

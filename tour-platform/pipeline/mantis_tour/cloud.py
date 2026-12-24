@@ -112,16 +112,76 @@ def read_las(path: str | Path) -> Cloud:
     return Cloud(xyz=xyz.astype(np.float32), rgb=rgb)
 
 
+def _local(xyz: np.ndarray, name: str) -> np.ndarray:
+    if len(xyz) and np.abs(xyz).max() > 1e5:
+        raise CloudError(f"{name}: the points are in map coordinates. "
+                         f"Export the cloud in the scanner's own local coordinates.")
+    return xyz.astype(np.float32)
+
+
+def read_pcd(path: str | Path) -> Cloud:
+    """PCD, the format open-source scanner software writes (text, binary or compressed)."""
+    try:
+        import open3d as o3d
+    except ImportError as err:
+        raise CloudError(f"{Path(path).name}: reading PCD needs the open3d package: pip install open3d") from err
+    pc = o3d.io.read_point_cloud(str(path))
+    xyz = np.asarray(pc.points)
+    if not len(xyz):
+        raise CloudError(f"{Path(path).name}: no points could be read from this PCD file")
+    good = np.isfinite(xyz).all(axis=1)             # scanners write "no return" as NaN
+    rgb = None
+    if pc.has_colors():
+        rgb = np.clip(np.asarray(pc.colors)[good] * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    return Cloud(xyz=_local(xyz[good], Path(path).name), rgb=rgb)
+
+
+def read_e57(path: str | Path) -> Cloud:
+    """E57, the exchange format of survey scanners. Every scan in the file is read into one cloud."""
+    try:
+        import pye57
+    except ImportError as err:
+        raise CloudError(f"{Path(path).name}: reading E57 needs the pye57 package: pip install pye57") from err
+    name = Path(path).name
+    try:
+        e57 = pye57.E57(str(path))
+        parts, colours = [], []
+        for i in range(e57.scan_count):
+            fields = e57.get_header(i).point_fields
+            has_colour = {"colorRed", "colorGreen", "colorBlue"} <= set(fields)
+            data = e57.read_scan(i, colors=has_colour, ignore_missing_fields=True, transform=True)
+            xyz = np.column_stack([data["cartesianX"], data["cartesianY"], data["cartesianZ"]])
+            good = np.isfinite(xyz).all(axis=1)
+            parts.append(xyz[good])
+            if has_colour:
+                rgb = np.column_stack([data["colorRed"], data["colorGreen"], data["colorBlue"]])[good]
+                colours.append((rgb >> 8 if rgb.max() > 255 else rgb).astype(np.uint8))
+            else:
+                colours.append(None)
+    except CloudError:
+        raise
+    except Exception as err:
+        raise CloudError(f"{name}: this E57 file could not be read ({err})") from err
+    if not parts or not sum(len(p) for p in parts):
+        raise CloudError(f"{name}: no points in this E57 file")
+    rgb = np.concatenate(colours) if all(c is not None for c in colours) else None
+    return Cloud(xyz=_local(np.concatenate(parts), name), rgb=rgb)
+
+
 def read_cloud(path: str | Path) -> Cloud:
     suffix = Path(path).suffix.lower()
     if suffix in {".las", ".laz"}:
         return read_las(path)
     if suffix == ".ply":
         return read_ply(path)
+    if suffix == ".pcd":
+        return read_pcd(path)
+    if suffix == ".e57":
+        return read_e57(path)
     if suffix in {".xyz", ".txt", ".csv"}:
         return read_xyz(path)
     raise CloudError(
-        f"{Path(path).name}: PLY, LAS, LAZ and XYZ are read. "
+        f"{Path(path).name}: PLY, LAS, LAZ, PCD, E57 and XYZ are read. "
         f"Export the cloud as one of these from Lidar Extractor or RayStudio.")
 
 
