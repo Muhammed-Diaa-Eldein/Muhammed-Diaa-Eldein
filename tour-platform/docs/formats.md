@@ -13,6 +13,7 @@ counter-clockwise from the +X axis when seen from above.
 | `marks.txt` | No | One scanner-clock time per line, one per photo stop. |
 | `rig.json` | No | See below. |
 | `job.json` | No | `title`, `client`, and `labels` (a room name per photo file). |
+| `annotations.json` | No | Notes and settings to start the tour with. Copied into the tour only when the tour has none, so a rebuild never overwrites the owner's work. |
 
 ### rig.json
 
@@ -30,30 +31,33 @@ counter-clockwise from the +X axis when seen from above.
   scanner's forward direction.
 
 The scanner's forward direction on the Raven has not been confirmed. Measure
-both values on the real rig, then confirm them with the **Scan points** check
-in the viewer.
+both values on the real rig, then confirm them with the scan check in the
+viewer (add `?check` to the address).
 
 ## Tour folder (output)
 
 ```
 tour.json
 floorplan.png
-cloud.bin
+floor.png
+annotations.json
 panos/<photo id>/preview/<face>.jpg
 panos/<photo id>/l<size>/<face>_<row>_<column>.jpg
+panos/<photo id>/depth.png
+panos/<photo id>/thumb.jpg
 ```
 
 ### tour.json
 
 | Field | Meaning |
 |---|---|
-| `format`, `version` | Always `mantis-tour`, `1` |
+| `format`, `version` | Always `mantis-tour`, `2` |
 | `title`, `client` | Shown in the viewer and the tours list |
 | `floorZ`, `ceilingZ` | Heights of floor and ceiling found in the cloud |
 | `start` | Id of the photo the tour opens on |
 | `panos[]` | One entry per photo, see below |
-| `floorplan` | `image`, `width`, `height`, `metresPerPixel`, and `origin` (world x, y of the picture's top-left corner) |
-| `cloud` | `file`, `count`, `bounds`. Layout of the file: every x y z as 32-bit floats, then every r g b as bytes |
+| `floorplan` | `image` (wall lines), `floor` (floor colours, same grid), `width`, `height`, `metresPerPixel`, and `origin` (world x, y of the picture's top-left corner) |
+| `cloud` | `null` unless the build was run with `--viewer-points N`. Then `file`, `count`, `bounds`; the file holds every x y z as 32-bit floats, then every r g b as bytes |
 | `build` | How the tour was made: matching way, clock offset, counts |
 
 Each photo:
@@ -63,9 +67,51 @@ Each photo:
 | `id`, `label`, `source` | Id used in links and addresses, room name, original file name |
 | `position` | Camera position `[x, y, z]` |
 | `heading` | Direction the centre of the photo faces |
+| `view` | Direction of a good first look from this place. The thumbnail is cut in this direction |
 | `links` | Ids of the photos you can walk to from here |
 | `stop` | When the scanner stood still for this photo (seconds from the start of the scan) |
 | `tiles` | Sizes of the picture tiles that were cut |
+| `depth` | `file`, `width`, `height`, `unit`. See below |
+| `thumb` | A small flat picture of the place, 480 x 300 |
+
+### depth.png
+
+For every direction of a photo, how far away the nearest scanned surface is.
+It is what lets the viewer move through space between photos, build the
+dollhouse, put notes on real surfaces and measure.
+
+- Same layout as the photo itself (equirectangular), 1024 x 512.
+- Distance in millimetres as a 16-bit number: red holds the high byte, green
+  the low byte. Blue is unused. `0` means nothing was scanned in that
+  direction.
+- It is made from the point cloud, so it is only as complete as the scan.
+  Glass and mirrors are the usual gaps.
+
+### annotations.json
+
+What the owner of the apartment adds in the viewer. The pipeline never writes
+this file over an existing one.
+
+```json
+{
+  "format": "mantis-notes",
+  "version": 1,
+  "details": { "title": "", "subtitle": "", "contactLabel": "", "contactUrl": "" },
+  "start": { "pano": "02-living-room", "yaw": 128, "pitch": -4 },
+  "places": { "05-kitchen-by-the-fridge": { "label": "Kitchen", "hidden": false } },
+  "notes": [
+    { "id": "n1", "pano": "02-living-room", "position": [5.88, 1.05, 1.12],
+      "title": "TV point", "text": "", "link": "", "linkLabel": "" }
+  ],
+  "measures": [
+    { "id": "m1", "pano": "02-living-room", "a": [2.3, 5.0, 1.0], "b": [3.7, 5.0, 1.0] }
+  ]
+}
+```
+
+- `position`, `a` and `b` are points in the room, in metres.
+- `pano` is the place the note or measurement was made from.
+- A hidden place is left out of the tour for visitors. Its photo stays on disk.
 
 ### Picture tiles
 

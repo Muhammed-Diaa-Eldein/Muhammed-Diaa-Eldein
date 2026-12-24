@@ -3,49 +3,68 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { PanoLayer, preloadPreview } from './pano.js';
-import { loadCloud, pickOnRay } from './cloud.js';
+import { Space, setLod } from './depth.js';
 import { MiniMap } from './minimap.js';
+import { Notes } from './notes.js';
+import { Editor } from './editor.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
+const stage = $('stage');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const coarse = matchMedia('(pointer: coarse)').matches;
 const rad = THREE.MathUtils.degToRad;
+const deg = THREE.MathUtils.radToDeg;
 const clamp = THREE.MathUtils.clamp;
+const smooth = (a, b, t) => { const x = clamp((t - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
 
-const LEAF = 0xe9f2dc, MANTIS = 0x9bd35a, AMBER = 0xffb84d;
-const TAP = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+const LEAF = 0xeef3e6, MANTIS = 0xa6dc5f, AMBER = 0xf2b04a;
+const TAP = coarse ? 'Tap' : 'Click';
 
 const params = new URLSearchParams(location.search);
-const checking = params.has('check');      // ?check adds the tool that draws the scan over the photos
 let tourUrl = new URL(params.get('tour') || 'tour/', location.href).href;
 if (!tourUrl.endsWith('/')) tourUrl += '/';
+// The owner's tools open with ?edit. A page can also offer the Visitor / Owner switch to everyone
+// by putting data-mode-switch on <html>, which is how the demo shows both sides.
+const checking = params.has('check');   // ?check draws the scan's shape over the photo, to confirm they line up
+const canSwitchMode = document.documentElement.hasAttribute('data-mode-switch') || params.has('edit');
+let owner = params.has('edit');
 
 // ------------------------------------------------------------------ scene
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setClearColor(0x081712);
-renderer.localClippingEnabled = true;
+renderer.setClearColor(0x000000, 0);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 1000);
 camera.up.set(0, 0, 1);
 
-const hotspots = new THREE.Group();     // rings on the floor, walk mode
-const markers = new THREE.Group();      // one dot per photo, dollhouse mode
-scene.add(hotspots, markers);
-markers.visible = false;
+const hotspots = new THREE.Group();     // rings on the floor, inside view
+const markers = new THREE.Group();      // one disc per place, dollhouse and floor plan
+const lines = new THREE.Group();        // measurements
+const house = new THREE.Group();        // every photo as a mesh: the dollhouse
+const model = new THREE.Group();        // the dollhouse and the floor colour under it
+model.add(house);
+scene.add(model, hotspots, markers, lines);
+model.visible = markers.visible = false;
 
-let tour, byId, current, layer, minimap;
-let cloud = null, cloudLoading = null;
-let mode = 'walk';
-let blend = 0;                          // 0 = standing in a photo, 1 = dollhouse
-let busy = false;
-let showPoints = false;
+let tour, byId, notes, space, minimap, editor;
+let current, layer;
+let mode = 'inside';                    // 'inside' | 'doll' | 'plan'
+let blend = 0;                          // 0 = standing in a photo, 1 = looking at the model from outside
+let moving = false;
+let started = false;
+const meshesInFlight = [];              // photo meshes drawn while moving between two photos
 
 const view = { yaw: 0, pitch: 0, fov: 72 };
 const eye = new THREE.Vector3();
-const orbit = { target: new THREE.Vector3(), az: -62, polar: 50, dist: 14 };
+const orbit = { target: new THREE.Vector3(), az: -60, polar: 52, dist: 14, fov: 45 };
+
+const editing = () => owner;
+const shown = (pano) => editing() || !notes.hidden(pano);
+const places = () => tour.panos.filter(shown);
+const linksOf = (pano) => pano.links.map((id) => byId.get(id)).filter(shown);
 
 function lookDirection(out) {
   const y = rad(view.yaw), p = rad(view.pitch);
@@ -60,7 +79,7 @@ function orbitPosition(out) {
     orbit.target.z + orbit.dist * Math.cos(p));
 }
 
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
 
 function placeCamera() {
   const walkLook = lookDirection(_a).multiplyScalar(3).add(eye);
@@ -70,8 +89,8 @@ function placeCamera() {
     camera.fov = view.fov;
   } else {
     camera.position.lerpVectors(eye, orbitPosition(_b), blend);
-    camera.lookAt(_c.lerpVectors(walkLook, orbit.target, blend));
-    camera.fov = THREE.MathUtils.lerp(view.fov, 50, blend);
+    camera.lookAt(_c.lerpVectors(walkLook, orbit.target, smooth(0, 0.85, blend)));
+    camera.fov = THREE.MathUtils.lerp(view.fov, orbit.fov, blend);
   }
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
@@ -89,35 +108,42 @@ function invalidate() {
 function frame() {
   queued = false;
   const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
   const ratio = renderer.getPixelRatio();
   if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
   }
   placeCamera();
-  if (layer && blend < 1) layer.update(camera, canvas.height);
+  if (layer && layer.group.visible) layer.update(camera, canvas.height);
+  if (checkMesh) checkMesh.visible = blend === 0 && !moving;
+  for (const m of meshesInFlight) setLod(m, camera, canvas.height);
+  if (model.visible) for (const m of house.children) setLod(m, camera, canvas.height);
   renderer.render(scene, camera);
-  placeTags();
+  placeLabels();
+  placePins();
   if (minimap && current) {
-    minimap.set({ current: current.id, yaw: view.yaw, fov: view.fov, showCone: mode === 'walk' });
+    minimap.set({ current: current.id, yaw: view.yaw, fov: view.fov, showCone: mode === 'inside' });
   }
 }
 
-function tween(ms, step) {
+let tweenRun = 0;
+function tween(ms, step, ease = true) {
+  const run = ++tweenRun;
   return new Promise((resolve) => {
-    if (reduceMotion || ms <= 0) { step(1); invalidate(); resolve(); return; }
+    if (reduceMotion || ms <= 0) { step(1); invalidate(); resolve(true); return; }
     const t0 = performance.now();
     const tick = (now) => {
       const t = Math.min(1, (now - t0) / ms);
-      step(t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+      step(ease ? (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2) : t);
       invalidate();
-      if (t < 1) requestAnimationFrame(tick); else resolve();
+      if (t < 1) requestAnimationFrame(tick); else resolve(run === tweenRun);
     };
     requestAnimationFrame(tick);
   });
 }
 
-// --------------------------------------------------------- spots on the floor
+// ------------------------------------------------------- rings and markers
 
 function makeSpot(pano, filled) {
   const spot = new THREE.Group();
@@ -125,37 +151,51 @@ function makeSpot(pano, filled) {
   spot.userData.pano = pano;
   const flat = { transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide };
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.2, 0.27, 56),
+    new THREE.RingGeometry(0.2, 0.255, 64),
     new THREE.MeshBasicMaterial({ color: LEAF, opacity: 0.95, ...flat }));
   const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(0.2, 56),
-    new THREE.MeshBasicMaterial({ color: filled ? MANTIS : LEAF, opacity: filled ? 0.95 : 0.22, ...flat }));
+    new THREE.CircleGeometry(0.2, 64),
+    new THREE.MeshBasicMaterial({ color: filled ? MANTIS : LEAF, opacity: filled ? 0.9 : 0.2, ...flat }));
   const reach = new THREE.Mesh(                    // a larger, unseen target that is easy to hit
     new THREE.CircleGeometry(0.5, 24),
     new THREE.MeshBasicMaterial({ opacity: 0, ...flat }));
   ring.renderOrder = disc.renderOrder = 100000;
   reach.renderOrder = 99999;
   spot.add(disc, ring, reach);
-  spot.userData.ring = ring;
-  spot.userData.reach = reach;
+  Object.assign(spot.userData, { ring, disc, reach });
   return spot;
 }
 
 function clearGroup(group) {
-  for (const spot of [...group.children]) {
-    spot.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
-    group.remove(spot);
+  for (const child of [...group.children]) {
+    child.traverse((o) => { if (o.isMesh || o.isLine) { o.geometry.dispose(); o.material.dispose(); } });
+    group.remove(child);
   }
 }
 
 function buildHotspots() {
   clearGroup(hotspots);
-  for (const id of current.links) hotspots.add(makeSpot(byId.get(id), false));
+  for (const pano of linksOf(current)) hotspots.add(makeSpot(pano, false));
+  dimHiddenSpots();
+}
+
+// A ring whose spot on the floor is hidden behind furniture is drawn fainter.
+function dimHiddenSpots() {
+  const depth = space.depthNow(current);
+  for (const spot of hotspots.children) {
+    const seen = !depth || depth.sees(spot.position, 0.25);
+    spot.userData.ring.material.opacity = seen ? 0.95 : 0.45;
+    spot.userData.disc.material.opacity = seen ? 0.2 : 0.08;
+  }
 }
 
 function buildMarkers() {
   clearGroup(markers);
-  for (const pano of tour.panos) markers.add(makeSpot(pano, true));
+  for (const pano of places()) {
+    const spot = makeSpot(pano, true);
+    spot.scale.setScalar(0.8);
+    markers.add(spot);
+  }
 }
 
 const raycaster = new THREE.Raycaster();
@@ -170,71 +210,110 @@ function rayAt(event) {
 }
 
 function spotAt(event) {
-  const group = mode === 'walk' ? hotspots : markers;
+  const group = mode === 'inside' ? hotspots : markers;
   if (!group.visible) return null;
   const hits = rayAt(event).intersectObjects(group.children.map((s) => s.userData.reach), false);
   return hits.length ? hits[0].object.parent : null;
 }
 
-// ------------------------------------------------------------------ labels
+// ------------------------------------------------------- labels over the view
 
-const tags = new Set();          // { el, at: Vector3 }
-const labels = $('labels');
+const labels = new Set();          // { el, at: Vector3 }
+const overlay = $('overlay');
 
-function addTag(className, text, at) {
+function addLabel(className, text, at) {
   const el = document.createElement('div');
-  el.className = `tag ${className}`;
+  el.className = `label ${className}`;
   el.textContent = text;
-  labels.append(el);
-  const tag = { el, at };
-  tags.add(tag);
-  return tag;
+  overlay.append(el);
+  const label = { el, at };
+  labels.add(label);
+  return label;
 }
 
-function removeTag(tag) {
-  if (!tag) return;
-  tag.el.remove();
-  tags.delete(tag);
+function removeLabel(label) {
+  if (!label) return;
+  label.el.remove();
+  labels.delete(label);
 }
 
-function placeTags() {
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  for (const tag of tags) {
-    _a.copy(tag.at).project(camera);
-    const seen = _a.z < 1 && Math.abs(_a.x) < 1.2 && Math.abs(_a.y) < 1.2;
-    tag.el.style.display = seen ? '' : 'none';
-    if (seen) {
-      tag.el.style.left = `${(_a.x * 0.5 + 0.5) * w}px`;
-      tag.el.style.top = `${(-_a.y * 0.5 + 0.5) * h}px`;
-    }
+function project(at) {
+  _a.copy(at).project(camera);
+  if (_a.z >= 1 || Math.abs(_a.x) > 1.15 || Math.abs(_a.y) > 1.15) return null;
+  return [(_a.x * 0.5 + 0.5) * canvas.clientWidth, (-_a.y * 0.5 + 0.5) * canvas.clientHeight];
+}
+
+function placeLabels() {
+  for (const label of labels) {
+    const at = label.show === false ? null : project(label.at);
+    label.el.style.display = at ? '' : 'none';
+    if (at) label.el.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
   }
 }
 
-let hovered = null, hoverTag = null;
+let hovered = null, hoverLabel = null;
 
 function setHover(spot) {
   if (spot === hovered) return;
   if (hovered) {
-    hovered.scale.setScalar(1);
+    hovered.scale.setScalar(mode === 'inside' ? 1 : 0.8);
     hovered.userData.ring.material.color.set(LEAF);
   }
-  removeTag(hoverTag);
-  hoverTag = null;
+  removeLabel(hoverLabel);
+  hoverLabel = null;
   hovered = spot;
   if (spot) {
-    spot.scale.setScalar(1.18);
+    spot.scale.setScalar(mode === 'inside' ? 1.18 : 1);
     spot.userData.ring.material.color.set(MANTIS);
-    hoverTag = addTag('name', spot.userData.pano.label, spot.position);
+    hoverLabel = addLabel('name', notes.label(spot.userData.pano), spot.position);
   }
-  canvas.classList.toggle('pointing', !!spot && !measure.on);
+  canvas.classList.toggle('pointing', !!spot && !tool);
   invalidate();
 }
 
-// -------------------------------------------------------------------- hint
+// ---------------------------------------------------- the cursor on surfaces
+
+const reticle = new THREE.Group();
+{
+  const flat = { transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide };
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 64), new THREE.MeshBasicMaterial({ color: LEAF, opacity: 0.9, ...flat }));
+  const fill = new THREE.Mesh(new THREE.CircleGeometry(0.82, 64), new THREE.MeshBasicMaterial({ color: LEAF, opacity: 0.14, ...flat }));
+  ring.renderOrder = fill.renderOrder = 99000;
+  reticle.add(fill, ring);
+  reticle.userData = { ring, fill };
+  reticle.visible = false;
+  scene.add(reticle);
+}
+const cursor = { point: new THREE.Vector3(), normal: new THREE.Vector3(), on: false };
+
+/** Where the pointer touches the room, read from the current photo's distance picture. */
+function surfaceAt(event, point, normal) {
+  const depth = current && space.depthNow(current);
+  if (!depth || mode !== 'inside' || moving) return false;
+  const ray = rayAt(event).ray;
+  depth.hit(ray.direction, point, normal);
+  return true;
+}
+
+function moveReticle(event) {
+  cursor.on = !coarse && !dragging && !hovered && surfaceAt(event, cursor.point, cursor.normal);
+  reticle.visible = cursor.on;
+  if (cursor.on) {
+    const dist = cursor.point.distanceTo(eye);
+    reticle.position.copy(cursor.point).addScaledVector(cursor.normal, 0.01);
+    reticle.quaternion.setFromUnitVectors(_d.set(0, 0, 1), cursor.normal);
+    reticle.scale.setScalar(clamp(dist * 0.035, 0.035, 0.22) * (tool ? 0.55 : 1));
+    const color = tool ? AMBER : LEAF;
+    reticle.userData.ring.material.color.set(color);
+    reticle.userData.fill.material.color.set(color);
+  }
+  invalidate();
+}
+
+// ----------------------------------------------------------- hint and toast
 
 const hintEl = $('hint');
 let hintTimer = 0;
-
 function hint(text, ms = 0) {
   clearTimeout(hintTimer);
   hintEl.textContent = text;
@@ -242,419 +321,982 @@ function hint(text, ms = 0) {
   if (text && ms) hintTimer = setTimeout(() => { hintEl.hidden = true; }, ms);
 }
 
+let toastTimer = 0;
+function toast(text) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2600);
+}
+
 // ------------------------------------------------------------ moving around
 
 function updateWhere() {
-  $('roomName').textContent = current.label;
-  for (const b of $('roomList').querySelectorAll('button')) {
-    b.setAttribute('aria-current', String(b.dataset.id === current.id));
+  $('tourTitle').textContent = notes.title(tour);
+  $('placeName').textContent = mode === 'inside' ? notes.label(current) : (mode === 'doll' ? 'Dollhouse' : 'Floor plan');
+  for (const li of $('stripList').children) li.firstChild.setAttribute('aria-current', String(li.dataset.id === current.id));
+  const here = $('stripList').querySelector('[aria-current="true"]');
+  if (here && !$('strip').hidden) here.scrollIntoView({ block: 'nearest', inline: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+  if (started) {
+    try { history.replaceState(null, '', `#${current.id}`); } catch { /* some embedded frames do not allow it */ }
   }
-  try { history.replaceState(null, '', `#${current.id}`); } catch { /* some embedded frames do not allow it */ }
+  editor?.placeChanged();
 }
 
-async function showPano(pano, ms) {
-  const next = new PanoLayer(tourUrl, pano, invalidate);
-  next.setOpacity(0);
-  scene.add(next.group);
-  await next.loadPreview();
-  setHover(null);
-  hotspots.visible = false;
-  const from = eye.clone();
-  const to = new THREE.Vector3().fromArray(pano.position);
-  await tween(ms, (t) => {
-    eye.lerpVectors(from, to, t);
-    next.setOpacity(mode === 'walk' ? t : 0);
-  });
-  if (layer) layer.dispose();
-  layer = next;
+// The scan check: lines every 25 cm of distance from the camera, drawn over the photo. Where the
+// scan and the photo agree, the lines bend and break exactly at the edges of walls and furniture.
+let checkMesh = null;
+
+async function showCheck(pano) {
+  if (checkMesh) { scene.remove(checkMesh); checkMesh.material.dispose(); checkMesh = null; }
+  const [depth, faces] = await Promise.all([space.depth(pano), space.textures(pano, false)]);
+  if (!depth || current !== pano) return;
+  checkMesh = space.mesh(pano, depth, faces);
+  checkMesh.material.uniforms.contours.value = true;
+  Object.assign(checkMesh.material, { transparent: true, depthTest: false, depthWrite: false });
+  checkMesh.renderOrder = 90000;
+  scene.add(checkMesh);
+  invalidate();
+}
+
+function arrive(pano, nextLayer) {
+  if (layer && layer !== nextLayer) layer.dispose();
+  layer = nextLayer;
   current = pano;
-  eye.copy(to);
+  eye.fromArray(pano.position);
+  layer.group.visible = blend === 0;
+  layer.setOpacity(1);
   buildHotspots();
-  hotspots.visible = mode === 'walk';
   updateWhere();
-  for (const id of pano.links) preloadPreview(tourUrl, byId.get(id));
+  space.depth(pano).then(() => { if (current === pano) { dimHiddenSpots(); invalidate(); } });
+  if (checking) showCheck(pano);
+  // have the neighbours ready, so the next step starts at once
+  const next = linksOf(pano);
+  for (const p of next) { preloadPreview(tourUrl, p); space.depth(p); }
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
+  idle(() => { if (current === pano) for (const p of next.slice(0, 3)) space.textures(p, !coarse); });
+  invalidate();
 }
 
-// Go to a photo. From the dollhouse this also drops you back into the walk-through.
-async function visit(id) {
-  const pano = byId.get(id);
-  if (!pano || busy) return;
-  busy = true;
-  try {
-    if (mode === 'walk') {
-      if (pano !== current) {
-        const far = eye.distanceTo(_a.fromArray(pano.position));
-        await showPano(pano, Math.min(950, 420 + far * 80));
-      }
-    } else {
-      if (pano !== current) await showPano(pano, 0);
-      await setMode('walk', true);
-    }
-  } finally {
-    busy = false;
-    invalidate();
+function newLayer(pano) {
+  const next = new PanoLayer(tourUrl, pano, invalidate);
+  next.group.visible = false;
+  scene.add(next.group);
+  return next;
+}
+
+/** Walk to a neighbouring photo through real space: both photos are drawn as 3D shapes on the way. */
+async function walkTo(pano) {
+  if (moving || pano === current || mode !== 'inside') return;
+  moving = true;
+  setHover(null);
+  reticle.visible = false;
+  closeCard();
+  const from = current, fromLayer = layer;
+  const next = newLayer(pano);
+  const previewReady = next.loadPreview();
+  const [dA, dB, fA, fB] = await Promise.all([
+    space.depth(from), space.depth(pano), space.textures(from, !coarse), space.textures(pano, !coarse), previewReady]);
+  const p0 = eye.clone(), p1 = new THREE.Vector3().fromArray(pano.position);
+  const ms = clamp(520 + p0.distanceTo(p1) * 130, 600, 1150);
+
+  if (dA && dB && !reduceMotion) {
+    fA.held = fB.held = true;
+    // Five layers, all cut from the two photos' 3D shapes:
+    //   the place we are going to, pushed back, as a backdrop with no holes;
+    //   the same without its stretched triangles, which also marks where it is trustworthy;
+    //   the place we are leaving, solid wherever the destination is not trustworthy,
+    //   and fading out everywhere else.
+    const layerOf = (p, depth, faces, clean, order) => {
+      const m = space.mesh(p, depth, faces);
+      m.material.uniforms.dropStretched.value = clean;
+      m.renderOrder = order;
+      return m;
+    };
+    const mark = (m, func, ref, replace) => {
+      Object.assign(m.material, {
+        stencilWrite: true, stencilFunc: func, stencilRef: ref,
+        stencilZPass: replace ? THREE.ReplaceStencilOp : THREE.KeepStencilOp,
+      });
+    };
+    const backdrop = layerOf(pano, dB, fB, false, 1);
+    backdrop.material.uniforms.pull.value = 1.6;
+    const b = layerOf(pano, dB, fB, true, 2);
+    mark(b, THREE.AlwaysStencilFunc, 1, true);
+    const aDepth = layerOf(from, dA, fA, true, 3);     // fills only the depth buffer, so `a` never shows through itself
+    aDepth.material.colorWrite = false;
+    const aSolid = layerOf(from, dA, fA, true, 4);
+    mark(aSolid, THREE.EqualStencilFunc, 0, false);
+    const a = layerOf(from, dA, fA, true, 5);
+    a.material.transparent = true;
+    mark(a, THREE.EqualStencilFunc, 1, false);
+    for (const m of [aDepth, aSolid, a]) m.material.uniforms.pull.value = 0.97;
+    aSolid.material.depthWrite = a.material.depthWrite = false;
+    meshesInFlight.push(backdrop, b, aDepth, aSolid, a);
+    scene.add(...meshesInFlight);
+    fromLayer.group.visible = false;
+    await tween(ms, (t) => {
+      eye.lerpVectors(p0, p1, t);
+      a.material.uniforms.opacity.value = 1 - smooth(0.1, 0.8, t);
+    });
+    for (const m of meshesInFlight.splice(0)) { scene.remove(m); m.material.dispose(); }
+    fA.held = fB.held = false;
+  } else {
+    next.group.visible = true;
+    next.setOpacity(0);
+    await tween(reduceMotion ? 0 : 420, (t) => { eye.lerpVectors(p0, p1, t); next.setOpacity(t); });
   }
+  arrive(pano, next);
+  moving = false;
 }
 
-function ensureCloud() {
-  if (cloud) return Promise.resolve(cloud);
-  if (!cloudLoading) {
-    hint('Loading the scan…');
-    cloudLoading = loadCloud(tourUrl + tour.cloud.file, tour.cloud).then((c) => {
-      cloud = c;
-      cloud.points.visible = false;
-      cloud.points.renderOrder = 50000;          // over the photo, under the floor spots
-      scene.add(cloud.points);
-      const lo = tour.cloud.bounds[0], hi = tour.cloud.bounds[1];
-      const ceiling = tour.ceilingZ ?? hi[2];
-      cloud.cut = [new THREE.Plane(new THREE.Vector3(0, 0, -1), ceiling - 0.12)];
-      orbit.target.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, tour.floorZ + 0.8);
-      orbit.dist = 1.25 * Math.max(hi[0] - lo[0], hi[1] - lo[1], 6) / Math.min(1, camera.aspect * 1.15);
-      hint('');
-      return cloud;
-    }).catch((err) => {
-      cloudLoading = null;
-      hint('The scan could not be loaded. Check your connection and try again.', 6000);
-      throw err;
+const veil = document.createElement('div');
+veil.className = 'veil';
+stage.append(veil);
+
+/** Go to a photo that is not next door: a short dip through dark, no flight. */
+async function jumpTo(pano, { face = true } = {}) {
+  if (moving || pano === current) return;
+  moving = true;
+  setHover(null);
+  reticle.visible = false;
+  closeCard();
+  const next = newLayer(pano);
+  veil.classList.add('on');
+  await Promise.all([next.loadPreview(), new Promise((r) => setTimeout(r, reduceMotion ? 0 : 190))]);
+  if (face) { view.yaw = pano.view ?? pano.heading; view.pitch = 0; }
+  arrive(pano, next);
+  veil.classList.remove('on');
+  moving = false;
+}
+
+function goTo(pano, options) {
+  if (!pano || pano === current) return Promise.resolve();
+  if (mode !== 'inside') return enter(pano);
+  return current.links.includes(pano.id) ? walkTo(pano) : jumpTo(pano, options);
+}
+
+/** The neighbour that best matches "go over there". */
+function placeToward(x, y) {
+  const hx = current.position[0], hy = current.position[1];
+  const dx = x - hx, dy = y - hy, dist = Math.hypot(dx, dy);
+  if (dist < 0.5) return null;
+  let best = null, bestScore = Infinity;
+  for (const p of linksOf(current)) {
+    const px = p.position[0] - hx, py = p.position[1] - hy, d = Math.hypot(px, py);
+    const cos = (px * dx + py * dy) / (d * dist);
+    if (cos < 0.62) continue;
+    const left = Math.hypot(x - p.position[0], y - p.position[1]);
+    if (left > dist + 0.3) continue;
+    const score = left + (1 - cos) * 3;
+    if (score < bestScore) { best = p; bestScore = score; }
+  }
+  return best;
+}
+
+function placeAhead(sign) {
+  const y = rad(view.yaw);
+  return placeToward(current.position[0] + Math.cos(y) * 3 * sign, current.position[1] + Math.sin(y) * 3 * sign);
+}
+
+// ------------------------------------------------- dollhouse and floor plan
+
+let houseBuilt = null;
+const ceiling = () => tour.ceilingZ ?? tour.floorZ + 2.6;
+let planWalls = null;
+
+function buildHouse() {
+  if (houseBuilt) return houseBuilt;
+  const list = tour.panos.filter((p) => p.depth);
+  let done = 0;
+  houseBuilt = Promise.all(list.map(async (pano) => {
+    const [depth, faces] = await Promise.all([space.depth(pano), space.textures(pano, false)]);
+    if (!depth) return;
+    // Seen from outside, the walls and ceiling nearest the camera face away from it and are not
+    // drawn, which is what opens the model up.
+    const mesh = space.mesh(pano, depth, faces, { detail: coarse ? 'coarse' : 'fine' });
+    const u = mesh.material.uniforms;
+    u.nearWins.value = 0.004;
+    u.dropStretched.value = true;
+    u.maxRange.value = 6;
+    mesh.visible = shown(pano);
+    house.add(mesh);
+    done++;
+    if (mode !== 'inside') hint(done < list.length ? `Building the model, ${done} of ${list.length}` : '');
+    invalidate();
+  }));
+  const plan = tour.floorplan;
+  if (plan) {
+    const w = plan.width * plan.metresPerPixel, h = plan.height * plan.metresPerPixel;
+    if (plan.floor) {
+      // The floor's colour as the scanner saw it, under everything: floor that no photo saw
+      // (under a wardrobe, behind a bed) shows this and not a hole.
+      new THREE.TextureLoader().load(tourUrl + plan.floor, (map) => {
+        map.colorSpace = THREE.SRGBColorSpace;
+        const under = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshBasicMaterial({ map, color: 0xcfcfcf, alphaTest: 0.5, depthWrite: false, depthTest: false }));
+        under.position.set(plan.origin[0] + w / 2, plan.origin[1] - h / 2, tour.floorZ);
+        under.renderOrder = -10;
+        model.add(under);
+        invalidate();
+      });
+    }
+    new THREE.TextureLoader().load(tourUrl + plan.image, (map) => {
+      map.colorSpace = THREE.SRGBColorSpace;
+      planWalls = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ map, color: 0x06110d, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+      planWalls.position.set(plan.origin[0] + w / 2, plan.origin[1] - h / 2, ceiling());
+      planWalls.renderOrder = 90000;
+      planWalls.visible = false;
+      scene.add(planWalls);
     });
   }
-  return cloudLoading;
+  return houseBuilt;
 }
 
-// The scan is shown two ways: in its own colours as the dollhouse, or as plain green dots
-// over a photo, which makes any mismatch between photo and scan easy to see.
-function stylePoints(overlay) {
-  const m = cloud.points.material;
-  m.vertexColors = !overlay;
-  m.color.set(overlay ? MANTIS : 0xffffff);
-  m.size = overlay ? 0.02 : 0.045;
-  m.clippingPlanes = overlay ? null : cloud.cut;
-  m.needsUpdate = true;
+/** Keep the orbiting camera above the ceiling, so the model is always seen open from the top. */
+function clampOrbit() {
+  const lift = (ceiling() + 0.5 - orbit.target.z) / orbit.dist;
+  const most = deg(Math.acos(clamp(lift, 0.1, 0.98)));
+  orbit.polar = clamp(orbit.polar, 6, Math.min(78, most));
 }
 
-async function setMode(next, alreadyBusy = false) {
-  if (next === mode || (busy && !alreadyBusy)) return;
-  if (!alreadyBusy) busy = true;
-  try {
-    setHover(null);
-    if (next === 'dollhouse') {
-      await ensureCloud();
-      mode = 'dollhouse';
-      hotspots.visible = false;
-      showPoints = false;
-      $('pointsBtn').setAttribute('aria-pressed', 'false');
-      stylePoints(false);
-      cloud.points.material.opacity = 0;
-      cloud.points.visible = true;
-      await tween(1100, (t) => {
-        blend = t;
-        layer.setOpacity(1 - t);
-        cloud.points.material.opacity = t;
-      });
-      layer.group.visible = false;
-      markers.visible = true;
-      hint(`Drag to turn the model. ${TAP} a green dot to step inside.`, 6000);
-    } else {
-      mode = 'walk';
-      markers.visible = false;
-      layer.group.visible = true;
-      await tween(1100, (t) => {
-        blend = 1 - t;
-        layer.setOpacity(t);
-        if (cloud) cloud.points.material.opacity = 1 - t;
-      });
-      if (cloud) cloud.points.visible = false;
-      hotspots.visible = true;
-      hint('');
-    }
-    $('walkBtn').setAttribute('aria-pressed', String(mode === 'walk'));
-    $('dollBtn').setAttribute('aria-pressed', String(mode === 'dollhouse'));
-    $('pointsBtn').hidden = !checking || mode !== 'walk';
-  } finally {
-    if (!alreadyBusy) busy = false;
-    invalidate();
+function houseBox() {
+  const xs = tour.panos.map((p) => p.position[0]), ys = tour.panos.map((p) => p.position[1]);
+  let x0 = Math.min(...xs) - 2, x1 = Math.max(...xs) + 2, y0 = Math.min(...ys) - 2, y1 = Math.max(...ys) + 2;
+  const plan = tour.floorplan;
+  if (plan) {
+    x0 = plan.origin[0] + 0.4; y1 = plan.origin[1] - 0.4;
+    x1 = plan.origin[0] + plan.width * plan.metresPerPixel - 0.4;
+    y0 = plan.origin[1] - plan.height * plan.metresPerPixel + 0.4;
+  }
+  return { x0, x1, y0, y1, w: x1 - x0, h: y1 - y0 };
+}
+
+function orbitFor(which) {
+  const box = houseBox();
+  const aspect = camera.aspect || 1.6;
+  const target = new THREE.Vector3((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, tour.floorZ + 0.4);
+  if (which === 'plan') {
+    const fov = 20;
+    const half = Math.max(box.h / 2, box.w / 2 / aspect) * 1.16;
+    return { target, az: -90, polar: 0.6, fov, dist: half / Math.tan(rad(fov / 2)) };
+  }
+  const fov = 45;
+  const radius = Math.hypot(box.w, box.h) / 2;
+  return { target, az: orbit.az, polar: 52, fov, dist: radius / Math.tan(rad(fov / 2)) * 1.02 / Math.min(1, aspect * 0.95) };
+}
+
+const roomLabels = [];
+
+function buildRoomLabels() {
+  for (const l of roomLabels.splice(0)) removeLabel(l);
+  const rooms = new Map();
+  for (const p of places()) {
+    const name = notes.label(p).split(',')[0].trim();
+    if (!rooms.has(name)) rooms.set(name, []);
+    rooms.get(name).push(p);
+  }
+  for (const [name, list] of rooms) {
+    const at = new THREE.Vector3();
+    for (const p of list) at.add(_a.fromArray(p.position));
+    at.divideScalar(list.length).setZ(tour.floorZ + 0.05);
+    const label = addLabel('room', name, at);
+    label.show = mode !== 'inside';
+    roomLabels.push(label);
   }
 }
 
-async function togglePoints() {
-  if (busy || mode !== 'walk') return;
-  await ensureCloud();
-  showPoints = !showPoints;
-  stylePoints(true);
-  cloud.points.material.opacity = 0.75;
-  cloud.points.visible = showPoints;
-  $('pointsBtn').setAttribute('aria-pressed', String(showPoints));
-  hint(showPoints ? 'The green dots are the scan. They should sit exactly on the walls and furniture in the photo.' : '', 7000);
-  invalidate();
+function syncViewButtons() {
+  $('insideBtn').setAttribute('aria-pressed', String(mode === 'inside'));
+  $('dollBtn').setAttribute('aria-pressed', String(mode === 'doll'));
+  $('planBtn').setAttribute('aria-pressed', String(mode === 'plan'));
+  stage.dataset.view = mode;
+  for (const l of roomLabels) l.show = mode !== 'inside';
 }
 
-// ----------------------------------------------------------------- measure
-
-const measure = { on: false, first: null, tags: [], ends: [] };
-let measureDots = null, measureLines = null;
-
-function dotTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  g.beginPath(); g.arc(32, 32, 26, 0, Math.PI * 2);
-  g.fillStyle = '#fff'; g.fill();
-  g.lineWidth = 6; g.strokeStyle = 'rgba(42,26,0,0.9)'; g.stroke();
-  return new THREE.CanvasTexture(c);
-}
-
-function drawMeasure() {
-  if (!measureDots) {
-    measureDots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({
-      size: 13, sizeAttenuation: false, color: AMBER, map: dotTexture(), transparent: true,
-      depthTest: false, depthWrite: false,
-    }));
-    measureLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({
-      color: AMBER, transparent: true, depthTest: false, depthWrite: false,
-    }));
-    measureDots.renderOrder = 100002;
-    measureLines.renderOrder = 100001;
-    measureDots.frustumCulled = measureLines.frustumCulled = false;
-    scene.add(measureLines, measureDots);
+async function setMode(next) {
+  if (moving || next === mode) return;
+  if (next === 'inside') { await enter(current); return; }
+  if (!tour.panos.some((p) => p.depth)) { toast('This tour has no 3D scan, so there is no model to show.'); return; }
+  stopPlaying();
+  setTool(null);
+  moving = true;
+  setHover(null);
+  reticle.visible = false;
+  closeCard();
+  const wasInside = mode === 'inside';
+  mode = next;
+  syncViewButtons();
+  updateWhere();
+  buildHouse();
+  const to = orbitFor(next);
+  if (wasInside) {
+    // fly out backwards from where the visitor is looking
+    if (next === 'doll') to.az = view.yaw + 180 + 25;
+    Object.assign(orbit, to);
+    model.visible = true;
+    layer.group.visible = false;
+    hotspots.visible = false;
+    await tween(1250, (t) => { blend = t; });
+  } else {
+    const from = { ...orbit, target: orbit.target.clone() };
+    if (next === 'doll') to.az = from.az === -90 ? -60 : from.az;
+    await tween(900, (t) => {
+      orbit.target.lerpVectors(from.target, to.target, t);
+      for (const k of ['az', 'polar', 'fov', 'dist']) orbit[k] = THREE.MathUtils.lerp(from[k], to[k], t);
+      if (planWalls) planWalls.material.opacity = next === 'plan' ? t : 1 - t;
+    });
   }
-  const dots = [...measure.ends];
-  if (measure.first) dots.push(measure.first);
-  // a fresh attribute each time: the library's setFromPoints cannot grow or shrink an existing one
-  const flat = (points) => new THREE.Float32BufferAttribute(points.flatMap((p) => [p.x, p.y, p.z]), 3);
-  measureDots.geometry.setAttribute('position', flat(dots));
-  measureLines.geometry.setAttribute('position', flat(measure.ends));
+  blend = 1;
+  if (planWalls) {
+    planWalls.visible = next === 'plan';
+    planWalls.material.opacity = next === 'plan' ? 1 : 0;
+    if (wasInside && next === 'plan') tween(300, (t) => { planWalls.material.opacity = t; });
+  }
+  buildMarkers();
+  markers.visible = true;
+  moving = false;
+  hint(next === 'doll' ? `Drag to turn the model. ${TAP} a spot to stand there.` : `${TAP} a spot to stand there.`, 4200);
   invalidate();
 }
 
-function clearMeasure() {
-  measure.first = null;
-  measure.ends = [];
-  measure.tags.forEach(removeTag);
-  measure.tags = [];
-  if (measureDots) drawMeasure();
+/** From the model back into a photo. */
+async function enter(pano) {
+  if (moving || mode === 'inside') return;
+  moving = true;
+  setHover(null);
+  hint('');
+  closeCard();
+  markers.visible = false;
+  if (planWalls) planWalls.visible = false;
+  if (pano !== current || !layer) {
+    const next = newLayer(pano);
+    await next.loadPreview();
+    arrive(pano, next);
+  }
+  layer.group.visible = false;
+  hotspots.visible = false;
+  placeCamera();
+  const toward = Math.atan2(pano.position[1] - camera.position.y, pano.position[0] - camera.position.x);
+  view.yaw = mode === 'plan' ? (pano.view ?? pano.heading) : deg(toward);
+  view.pitch = 0;
+  mode = 'inside';
+  syncViewButtons();
+  updateWhere();
+  await tween(1150, (t) => { blend = 1 - t; });
+  blend = 0;
+  model.visible = false;
+  layer.group.visible = true;
+  hotspots.visible = true;
+  moving = false;
+  invalidate();
 }
 
-async function setMeasure(on) {
-  if (on) await ensureCloud();
-  measure.on = on;
-  $('measureBtn').setAttribute('aria-pressed', String(on));
-  canvas.classList.toggle('measuring', on);
-  if (on) hint(`${TAP} two points to measure between them.`);
-  else { clearMeasure(); hint(''); }
+// ------------------------------------------------------------------ notes
+
+const pins = $('pins');
+const pinEls = new Map();            // note id -> { el, at }
+let openNote = null;
+
+function buildPins() {
+  for (const { el } of pinEls.values()) el.remove();
+  pinEls.clear();
+  for (const note of notes.data.notes) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'pin';
+    el.setAttribute('aria-label', note.title || 'Note');
+    el.innerHTML = '<span></span>';
+    el.addEventListener('click', (e) => { e.stopPropagation(); showNote(note.id); });
+    pins.append(el);
+    pinEls.set(note.id, { el, at: new THREE.Vector3().fromArray(note.position), note });
+  }
+  invalidate();
+}
+
+function placePins() {
+  const depth = current && space.depthNow(current);
+  for (const [id, pin] of pinEls) {
+    let at = moving && mode === 'inside' ? null : project(pin.at);
+    if (at && mode === 'inside' && depth && !depth.sees(pin.at)) at = null;
+    pin.el.style.display = at ? '' : 'none';
+    if (at) pin.el.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
+    pin.el.classList.toggle('open', id === openNote);
+    if (id === openNote) placeCard(at);
+  }
+}
+
+function placeCard(at) {
+  const card = $('noteCard');
+  if (!at) { card.hidden = true; return; }
+  card.hidden = false;
+  if (matchMedia('(max-width: 640px)').matches) { card.style.transform = ''; return; }
+  const w = card.offsetWidth, h = card.offsetHeight;
+  const x = clamp(at[0] + 22, 12, canvas.clientWidth - w - 12);
+  const y = clamp(at[1] - h / 2, 70, canvas.clientHeight - h - 90);
+  card.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+
+function showNote(id) {
+  const pin = pinEls.get(id);
+  if (!pin) return;
+  if (editing()) { editor.selectNote(id); openNote = id; invalidate(); return; }
+  const note = pin.note;
+  openNote = id;
+  $('noteTitle').textContent = note.title || 'Note';
+  $('noteText').textContent = note.text || '';
+  $('noteText').hidden = !note.text;
+  const link = $('noteLink');
+  link.hidden = !note.link;
+  if (note.link) {
+    link.href = note.link;
+    link.textContent = note.linkLabel || 'Open the link';
+  }
+  invalidate();
+}
+
+function closeCard() {
+  if (!openNote) return;
+  openNote = null;
+  $('noteCard').hidden = true;
+  invalidate();
+}
+$('noteClose').addEventListener('click', closeCard);
+
+/** Turn to face a point, walking to a photo that can see it if this one cannot. */
+async function lookAtPoint(point, from) {
+  const pano = from && byId.get(from);
+  if (mode !== 'inside') await enter(pano || current);
+  else if (pano && pano !== current) await goTo(pano, { face: false });
+  const d = _a.copy(point).sub(eye);
+  const yaw = deg(Math.atan2(d.y, d.x)), pitch = clamp(deg(Math.atan2(d.z, Math.hypot(d.x, d.y))), -80, 80);
+  const y0 = view.yaw, p0 = view.pitch;
+  const dy = ((yaw - y0 + 540) % 360) - 180;
+  await tween(500, (t) => { view.yaw = y0 + dy * t; view.pitch = p0 + (pitch - p0) * t; });
+}
+
+// --------------------------------------------------------------- measuring
+
+let tool = null;                       // null | 'measure' | 'note'
+const measure = { first: null, rubber: null };
+const drawn = [];                      // { line, label, id }
+
+function drawMeasure(a, b, id = null) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([a.x, a.y, a.z, b.x, b.y, b.z], 3));
+  const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: AMBER, depthTest: false, transparent: true }));
+  line.renderOrder = 98000;
+  const ends = new THREE.Points(geometry, new THREE.PointsMaterial({
+    color: AMBER, size: 9, sizeAttenuation: false, depthTest: false, transparent: true }));
+  ends.renderOrder = 98001;
+  line.add(ends);
+  lines.add(line);
+  const mid = a.clone().add(b).multiplyScalar(0.5);
+  const label = addLabel('length', `${a.distanceTo(b).toFixed(2)} m`, mid);
+  const item = { line, label, id, a: a.clone(), b: b.clone() };
+  drawn.push(item);
+  invalidate();
+  return item;
+}
+
+function eraseMeasure(item) {
+  lines.remove(item.line);
+  item.line.geometry.dispose();
+  item.line.material.dispose();
+  removeLabel(item.label);
+  drawn.splice(drawn.indexOf(item), 1);
+  invalidate();
+}
+
+function buildMeasures() {
+  for (const item of drawn.filter((d) => d.id)) eraseMeasure(item);
+  for (const m of notes.data.measures) {
+    drawMeasure(new THREE.Vector3().fromArray(m.a), new THREE.Vector3().fromArray(m.b), m.id);
+  }
 }
 
 function measureClick(event) {
-  const ray = rayAt(event).ray;
-  const p = pickOnRay(cloud.xyz, cloud.count, ray.origin, ray.direction);
-  if (!p) { hint(`Nothing was scanned there. ${TAP} a wall, the floor or furniture.`); return; }
+  const point = new THREE.Vector3();
+  if (!surfaceAt(event, point, null)) { hint('The 3D scan of this spot is still loading.', 2500); return; }
   if (!measure.first) {
-    measure.first = p;
-    hint(`Now ${TAP.toLowerCase()} the second point.`);
-  } else {
-    const a = measure.first, length = a.distanceTo(p);
-    measure.ends.push(a, p);
-    measure.tags.push(addTag('length', `${length.toFixed(2)} m`, a.clone().add(p).multiplyScalar(0.5)));
-    measure.first = null;
-    hint(`${TAP} two more points to measure again. Turn Measure off to clear.`);
+    measure.first = point;
+    hint(`${TAP} the second point.`);
+    return;
   }
-  drawMeasure();
+  const a = measure.first, b = point;
+  measure.first = null;
+  if (measure.rubber) { eraseMeasure(measure.rubber); measure.rubber = null; }
+  if (editing()) {
+    notes.addMeasure(a.toArray().map((v) => +v.toFixed(3)), b.toArray().map((v) => +v.toFixed(3)), current.id);
+    hint('Kept. Visitors will see this measurement.', 3200);
+  } else {
+    drawMeasure(a, b);
+    hint(`${a.distanceTo(b).toFixed(2)} m. ${TAP} to measure again.`);
+  }
+}
+
+function measureHover(event) {
+  if (!measure.first) return;
+  const point = new THREE.Vector3();
+  if (!surfaceAt(event, point, null)) return;
+  if (measure.rubber) eraseMeasure(measure.rubber);
+  measure.rubber = drawMeasure(measure.first, point);
+}
+
+function setTool(next) {
+  if (tool === next) return;
+  tool = next;
+  measure.first = null;
+  if (measure.rubber) { eraseMeasure(measure.rubber); measure.rubber = null; }
+  if (next !== 'measure' && !editing()) for (const item of drawn.filter((d) => !d.id)) eraseMeasure(item);
+  $('measureBtn').setAttribute('aria-pressed', String(next === 'measure'));
+  canvas.classList.toggle('aiming', !!next);
+  if (next === 'measure') hint(`${TAP} the first point.`);
+  else if (next === 'note') hint(`${TAP} the surface where the note belongs.`);
+  else hint('');
+  editor?.toolChanged(next);
+  invalidate();
 }
 
 // ------------------------------------------------------------------- input
 
+let dragging = false;
 const pointers = new Map();
-let drag = null, pinch = null;
+let downAt = null, pinchStart = 0, travelled = 0;
+const spin = { yaw: 0, pitch: 0, last: 0, raf: 0 };
 
-function pinchState() {
-  const [p, q] = [...pointers.values()];
-  return { d: Math.hypot(p.x - q.x, p.y - q.y), x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
-}
+function stopSpin() { cancelAnimationFrame(spin.raf); spin.yaw = spin.pitch = 0; }
 
-function zoom(factor) {
-  if (mode === 'walk') view.fov = clamp(view.fov * factor, 25, 95);
-  else orbit.dist = clamp(orbit.dist * factor, 2, 90);
+function coast() {
+  const speed = Math.hypot(spin.yaw, spin.pitch);
+  if (speed < 0.004 || mode !== 'inside') return;
+  view.yaw += spin.yaw * 16;
+  view.pitch = clamp(view.pitch + spin.pitch * 16, -85, 85);
+  spin.yaw *= 0.92;
+  spin.pitch *= 0.92;
   invalidate();
-}
-
-function panOrbit(dx, dy) {
-  const a = rad(orbit.az);
-  const k = orbit.dist * 2 * Math.tan(rad(25)) / canvas.clientHeight;
-  orbit.target.x += (Math.sin(a) * dx - Math.cos(a) * dy) * k;
-  orbit.target.y += (-Math.cos(a) * dx - Math.sin(a) * dy) * k;
+  spin.raf = requestAnimationFrame(coast);
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  stopPlaying();
+  stopSpin();
   canvas.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
   if (pointers.size === 1) {
-    drag = { x: e.clientX, y: e.clientY, travelled: 0, pan: e.button === 2 || e.shiftKey };
+    downAt = { x: e.clientX, y: e.clientY, t: performance.now(), button: e.button };
+    travelled = 0;
+    dragging = true;
+    spin.last = performance.now();
+    reticle.visible = false;
   } else if (pointers.size === 2) {
-    pinch = pinchState();
-    if (drag) drag.travelled = 99;
+    const [p, q] = [...pointers.values()];
+    pinchStart = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    travelled = 99;
   }
 });
 
 canvas.addEventListener('pointermove', (e) => {
   if (!pointers.has(e.pointerId)) {
-    if (!busy) setHover(spotAt(e));
+    if (moving) return;
+    setHover(tool ? null : spotAt(e));
+    if (mode === 'inside') {
+      moveReticle(e);
+      if (tool === 'measure') measureHover(e);
+    }
     return;
   }
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pointers.size === 2 && pinch) {
-    const now = pinchState();
-    zoom(pinch.d / Math.max(now.d, 1));
-    if (mode === 'dollhouse') panOrbit(now.x - pinch.x, now.y - pinch.y);
-    pinch = now;
+  const prev = pointers.get(e.pointerId);
+  const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+
+  if (pointers.size === 2) {
+    const [p, q] = [...pointers.values()];
+    const span = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    if (pinchStart > 0) zoom(pinchStart / span);
+    pinchStart = span;
     return;
   }
-  if (!drag || busy) return;
-  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-  drag.x = e.clientX; drag.y = e.clientY;
-  drag.travelled += Math.abs(dx) + Math.abs(dy);
-  if (drag.travelled < 5) return;
-  canvas.classList.add('dragging');
-  if (mode === 'walk') {
-    const perPixel = view.fov / canvas.clientHeight;
-    view.yaw += dx * perPixel;
-    view.pitch = clamp(view.pitch + dy * perPixel, -85, 85);
-  } else if (drag.pan) {
-    panOrbit(dx, dy);
+  travelled += Math.abs(dx) + Math.abs(dy);
+  if (moving) return;
+  if (mode === 'inside') {
+    const k = view.fov / canvas.clientHeight;
+    view.yaw += dx * k;
+    view.pitch = clamp(view.pitch + dy * k, -85, 85);
+    const now = performance.now(), dt = Math.max(1, now - spin.last);
+    spin.yaw = 0.6 * spin.yaw + 0.4 * (dx * k / dt);
+    spin.pitch = 0.6 * spin.pitch + 0.4 * (dy * k / dt);
+    spin.last = now;
+  } else if (mode === 'doll' && downAt.button === 0 && !e.shiftKey) {
+    orbit.az -= dx * 0.3;
+    orbit.polar -= dy * 0.25;
+    clampOrbit();
   } else {
-    orbit.az -= dx * 0.35;
-    orbit.polar = clamp(orbit.polar - dy * 0.35, 4, 86);
+    // slide the model under the pointer
+    const scale = orbit.dist * Math.tan(rad(orbit.fov / 2)) * 2 / canvas.clientHeight;
+    const a = rad(orbit.az);
+    const right = _a.set(-Math.sin(a), Math.cos(a), 0), ahead = _b.set(-Math.cos(a), -Math.sin(a), 0);
+    orbit.target.addScaledVector(right, -dx * scale).addScaledVector(ahead, dy * scale / Math.max(0.35, Math.cos(rad(orbit.polar))));
   }
   invalidate();
 });
 
-function release(e) {
+function endPointer(e) {
   if (!pointers.has(e.pointerId)) return;
   pointers.delete(e.pointerId);
-  canvas.classList.remove('dragging');
-  if (pointers.size < 2) pinch = null;
-  const wasClick = drag && drag.travelled < 5 && pointers.size === 0 && e.type === 'pointerup';
-  if (pointers.size === 0) drag = null;
-  if (!wasClick || busy) return;
-  if (measure.on) { measureClick(e); return; }
-  const spot = spotAt(e);
-  if (spot) visit(spot.userData.pano.id);
+  if (pointers.size > 0) return;
+  dragging = false;
+  pinchStart = 0;
+  const quick = downAt && performance.now() - downAt.t < 450 && travelled < 8;
+  if (e.type === 'pointerup' && quick && !moving) click(e);
+  else if (mode === 'inside' && performance.now() - spin.last < 60 && !reduceMotion) coast();
 }
-canvas.addEventListener('pointerup', release);
-canvas.addEventListener('pointercancel', release);
-canvas.addEventListener('pointerleave', () => { if (!pointers.size) setHover(null); });
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('pointerleave', () => { if (!dragging) { setHover(null); reticle.visible = false; invalidate(); } });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function click(event) {
+  if (!started) { start(); return; }
+  if (openNote && !editing()) { closeCard(); return; }
+  if (mode !== 'inside') {
+    const spot = spotAt(event);
+    if (spot) { enter(spot.userData.pano); return; }
+    // anywhere on the floor: stand at the nearest place
+    const ray = rayAt(event).ray;
+    const t = (tour.floorZ - ray.origin.z) / ray.direction.z;
+    if (!(t > 0)) return;
+    const x = ray.origin.x + ray.direction.x * t, y = ray.origin.y + ray.direction.y * t;
+    let best = null, bestD = 2.2;
+    for (const p of places()) {
+      const d = Math.hypot(p.position[0] - x, p.position[1] - y);
+      if (d < bestD) { best = p; bestD = d; }
+    }
+    if (best) enter(best);
+    return;
+  }
+  if (tool === 'measure') { measureClick(event); return; }
+  if (tool === 'note') {
+    const point = new THREE.Vector3(), normal = new THREE.Vector3();
+    if (!surfaceAt(event, point, normal)) { hint('The 3D scan of this spot is still loading.', 2500); return; }
+    point.addScaledVector(normal, 0.02);
+    editor.notePlaced(point.toArray().map((v) => +v.toFixed(3)), current.id);
+    return;
+  }
+  const spot = spotAt(event);
+  if (spot) { walkTo(spot.userData.pano); return; }
+  const point = new THREE.Vector3();
+  if (surfaceAt(event, point, null)) {
+    const pano = placeToward(point.x, point.y);
+    if (pano) walkTo(pano);
+  }
+}
+
+function zoom(factor) {
+  if (mode === 'inside') view.fov = clamp(view.fov * factor, 28, 95);
+  else {
+    orbit.dist = clamp(orbit.dist * factor, 4, 90);
+    if (mode === 'doll') clampOrbit();
+  }
+  invalidate();
+}
+
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  zoom(Math.exp(clamp(e.deltaY, -120, 120) * 0.0016));
+  stopPlaying();
+  zoom(Math.exp(e.deltaY * 0.0011));
 }, { passive: false });
 
 canvas.addEventListener('keydown', (e) => {
-  const walk = mode === 'walk';
-  if (e.key === 'ArrowLeft') walk ? (view.yaw += 8) : (orbit.az -= 8);
-  else if (e.key === 'ArrowRight') walk ? (view.yaw -= 8) : (orbit.az += 8);
-  else if (e.key === 'ArrowUp') walk ? (view.pitch = clamp(view.pitch + 6, -85, 85)) : (orbit.polar = clamp(orbit.polar - 6, 4, 86));
-  else if (e.key === 'ArrowDown') walk ? (view.pitch = clamp(view.pitch - 6, -85, 85)) : (orbit.polar = clamp(orbit.polar + 6, 4, 86));
-  else if (e.key === '+' || e.key === '=') zoom(0.9);
-  else if (e.key === '-') zoom(1.1);
-  else return;
+  if (e.key === 'Escape') { setTool(null); closeCard(); return; }
+  if (!started || moving) return;
+  stopPlaying();
+  const step = e.shiftKey ? 15 : 6;
+  if (mode === 'inside') {
+    if (e.key === 'ArrowLeft') view.yaw += step;
+    else if (e.key === 'ArrowRight') view.yaw -= step;
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const pano = placeAhead(e.key === 'ArrowUp' ? 1 : -1);
+      if (pano) walkTo(pano);
+      return;
+    } else return;
+  } else if (mode === 'doll') {
+    if (e.key === 'ArrowLeft') orbit.az -= step;
+    else if (e.key === 'ArrowRight') orbit.az += step;
+    else if (e.key === 'ArrowUp') orbit.polar -= step;
+    else if (e.key === 'ArrowDown') orbit.polar += step;
+    else return;
+    clampOrbit();
+  } else return;
   e.preventDefault();
   invalidate();
 });
 
-$('walkBtn').addEventListener('click', () => setMode('walk'));
-$('dollBtn').addEventListener('click', () => setMode('dollhouse'));
-$('measureBtn').addEventListener('click', () => setMeasure(!measure.on));
-$('pointsBtn').addEventListener('click', togglePoints);
+// --------------------------------------------------------- playing the tour
 
-const roomButton = $('roomButton'), roomList = $('roomList');
-function openRooms(open) {
-  roomList.hidden = !open;
-  roomButton.setAttribute('aria-expanded', String(open));
+let playing = false, playRaf = 0;
+
+function stopPlaying() {
+  if (!playing) return;
+  playing = false;
+  cancelAnimationFrame(playRaf);
+  $('playBtn').setAttribute('aria-pressed', 'false');
+  $('playBtn').querySelector('use').setAttribute('href', '#i-play');
+  $('playBtn').setAttribute('aria-label', 'Play the tour');
 }
-roomButton.addEventListener('click', () => openRooms(roomList.hidden));
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') openRooms(false); });
-document.addEventListener('pointerdown', (e) => {
-  if (!roomList.hidden && !e.target.closest('.where')) openRooms(false);
-});
 
-$('planToggle').addEventListener('click', () => {
-  const planCanvas = $('planCanvas');
-  planCanvas.hidden = !planCanvas.hidden;
-  $('planToggle').textContent = planCanvas.hidden ? 'Show plan' : 'Hide plan';
-  $('planToggle').setAttribute('aria-expanded', String(!planCanvas.hidden));
-  if (!planCanvas.hidden) minimap.draw();
-});
+async function play() {
+  if (playing) { stopPlaying(); return; }
+  if (mode !== 'inside') await enter(current);
+  playing = true;
+  $('playBtn').setAttribute('aria-pressed', 'true');
+  $('playBtn').querySelector('use').setAttribute('href', '#i-pause');
+  $('playBtn').setAttribute('aria-label', 'Pause the tour');
+  while (playing) {
+    await new Promise((resolve) => {
+      const t0 = performance.now();
+      let last = t0;
+      const turn = (now) => {
+        if (!playing) { resolve(); return; }
+        view.yaw -= (now - last) * 0.0085;
+        view.pitch *= 0.97;
+        last = now;
+        invalidate();
+        if (now - t0 < 6500) playRaf = requestAnimationFrame(turn); else resolve();
+      };
+      playRaf = requestAnimationFrame(turn);
+    });
+    if (!playing) break;
+    const list = places();
+    const next = list[(list.indexOf(current) + 1) % list.length];
+    if (!next || next === current) break;
+    if (current.links.includes(next.id)) {
+      // turn to face the way we are about to walk
+      const want = deg(Math.atan2(next.position[1] - current.position[1], next.position[0] - current.position[0]));
+      const y0 = view.yaw, dy = ((want - y0 + 540) % 360) - 180;
+      await tween(700, (t) => { view.yaw = y0 + dy * t; });
+      await walkTo(next);
+    } else await jumpTo(next);
+  }
+}
 
-window.addEventListener('resize', invalidate);
+// ------------------------------------------------------------ bars and lists
+
+function buildStrip() {
+  const list = $('stripList');
+  list.textContent = '';
+  for (const pano of places()) {
+    const li = document.createElement('li');
+    li.dataset.id = pano.id;
+    const b = document.createElement('button');
+    b.type = 'button';
+    if (pano.thumb) {
+      const img = document.createElement('img');
+      img.src = `${tourUrl}panos/${pano.id}/${pano.thumb}`;
+      img.alt = '';
+      img.loading = 'lazy';
+      b.append(img);
+    }
+    const span = document.createElement('span');
+    span.textContent = notes.label(pano);
+    b.append(span);
+    b.classList.toggle('off', notes.hidden(pano));
+    b.addEventListener('click', () => { stopPlaying(); goTo(pano); });
+    li.append(b);
+    list.append(li);
+  }
+}
+
+function toggle(button, panel, on) {
+  const next = on ?? button.getAttribute('aria-pressed') !== 'true';
+  button.setAttribute('aria-pressed', String(next));
+  panel.hidden = !next;
+  stage.classList.toggle(`${panel.id}-open`, next);
+  invalidate();
+  return next;
+}
+
+$('insideBtn').addEventListener('click', () => setMode('inside'));
+$('dollBtn').addEventListener('click', () => setMode('doll'));
+$('planBtn').addEventListener('click', () => setMode('plan'));
+$('playBtn').addEventListener('click', play);
+$('placesBtn').addEventListener('click', () => { if (toggle($('placesBtn'), $('strip'))) updateWhere(); });
+$('mapBtn').addEventListener('click', () => { toggle($('mapBtn'), $('plan')); minimap?.draw(); });
+$('measureBtn').addEventListener('click', async () => {
+  if (tool === 'measure') { setTool(null); return; }
+  stopPlaying();
+  if (mode !== 'inside') await enter(current);
+  setTool('measure');
+});
+$('shareBtn').addEventListener('click', async () => {
+  const url = `${location.href.split('#')[0]}#${current.id}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Link to this spot copied.');
+  } catch {
+    toast('Copying is blocked here. The link is in the address bar.');
+  }
+});
+if (document.fullscreenEnabled) {
+  $('fullBtn').addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {});
+  });
+} else $('fullBtn').hidden = true;
+
 window.addEventListener('hashchange', () => {
-  const id = decodeURIComponent(location.hash.slice(1));
-  if (byId?.has(id) && id !== current?.id) visit(id);
+  const pano = byId?.get(decodeURIComponent(location.hash.slice(1)));
+  if (pano && pano !== current && shown(pano)) { if (!started) start(); goTo(pano); }
 });
+new ResizeObserver(invalidate).observe(canvas);
 
-// ------------------------------------------------------------------- start
+// -------------------------------------------------------------------- start
+
+let introRaf = 0;
+
+function showIntro() {
+  const details = notes.data.details;
+  $('introTitle').textContent = notes.title(tour);
+  const n = places().length;
+  $('introLine').textContent = details.subtitle || `${n} places to stand in, a dollhouse and a floor plan`;
+  const contact = $('contactBtn');
+  contact.hidden = !(details.contactUrl && details.contactLabel);
+  if (!contact.hidden) { contact.href = details.contactUrl; contact.textContent = details.contactLabel; }
+  $('intro').hidden = false;
+  stage.classList.add('waiting');
+  hotspots.visible = lines.visible = false;
+  if (!reduceMotion) {
+    let last = performance.now();
+    const drift = (now) => {
+      if (started) return;
+      view.yaw -= (now - last) * 0.0032;
+      last = now;
+      invalidate();
+      introRaf = requestAnimationFrame(drift);
+    };
+    introRaf = requestAnimationFrame(drift);
+  }
+}
+
+function start() {
+  if (started) return;
+  started = true;
+  cancelAnimationFrame(introRaf);
+  $('intro').hidden = true;
+  stage.classList.remove('waiting');
+  hotspots.visible = mode === 'inside';
+  lines.visible = true;
+  updateWhere();
+  canvas.focus({ preventScroll: true });
+  if (!editing()) hint(coarse ? 'Drag to look around. Tap the floor to walk.' : 'Drag to look around. Click the floor to walk.', 5200);
+}
+$('startBtn').addEventListener('click', start);
+
+function applyStart() {
+  const s = notes.data.start;
+  const pano = (s && byId.get(s.pano)) || byId.get(tour.start) || tour.panos[0];
+  return { pano: shown(pano) ? pano : places()[0], yaw: s?.yaw, pitch: s?.pitch };
+}
+
+/** Everything that depends on who is looking, or on what the owner just changed. */
+function refresh(what = 'all') {
+  if (what === 'all' || what === 'places') {
+    buildStrip();
+    buildHotspots();
+    if (mode !== 'inside') buildMarkers();
+    buildRoomLabels();
+    for (const m of house.children) m.visible = shown(m.userData.pano);
+    minimap?.setPlaces(places());
+  }
+  if (what === 'all' || what === 'notes') buildPins();
+  if (what === 'all' || what === 'measures') buildMeasures();
+  updateWhere();
+  invalidate();
+}
+
+function setOwner(on) {
+  owner = on;
+  document.body.classList.toggle('editing', editing());
+  $('asVisitor').setAttribute('aria-pressed', String(!on));
+  $('asOwner').setAttribute('aria-pressed', String(on));
+  $('editor').hidden = !on;
+  setTool(null);
+  closeCard();
+  if (on) {
+    if (!started) start();
+    editor.open();
+  }
+  refresh();
+}
 
 function fail(title, body) {
   $('messageTitle').textContent = title;
   $('messageBody').textContent = body;
   $('message').hidden = false;
+  for (const id of ['bar', 'where', 'plan']) $(id).hidden = true;
 }
 
-async function start() {
+async function boot() {
   let response;
   try {
-    response = await fetch(`${tourUrl}tour.json`);
+    response = await fetch(`${tourUrl}tour.json`, { cache: 'no-cache' });
   } catch {
     response = null;
   }
   if (!response || !response.ok) {
-    fail('This tour could not be opened',
-      `No tour file was found at ${tourUrl}tour.json. Check the link, or build the tour again.`);
+    fail('This tour could not be opened', 'The tour file is missing or the address is wrong. Check the link and try again.');
     return;
   }
   tour = await response.json();
   if (tour.format !== 'mantis-tour' || !tour.panos?.length) {
-    fail('This tour has no photos', 'The tour file was read, but it lists no photos. Build the tour again.');
-    return;
-  }
-  if (!tour.panos[0].tiles) {
-    fail('This tour has positions but no pictures',
-      'It was built with the option that skips cutting the photos. Build it again without that option.');
+    fail('This tour could not be opened', 'The file at this address is not a Mantis tour.');
     return;
   }
   byId = new Map(tour.panos.map((p) => [p.id, p]));
-  document.title = `${tour.title} | Mantis Tours`;
-  $('tourTitle').textContent = tour.title;
+  notes = await new Notes(tourUrl).load(canSwitchMode);
+  space = new Space(tourUrl, renderer);
+  document.title = `${notes.title(tour)} · Mantis Tours`;
 
-  for (const pano of tour.panos) {
-    const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.dataset.id = pano.id;
-    b.textContent = pano.label;
-    b.addEventListener('click', () => { openRooms(false); visit(pano.id); });
-    li.append(b);
-    roomList.append(li);
-  }
+  const first = applyStart();
+  const linked = byId.get(decodeURIComponent(location.hash.slice(1)));
+  const pano = linked && shown(linked) ? linked : first.pano;
+  view.yaw = (pano === first.pano && first.yaw != null) ? first.yaw : (pano.view ?? pano.heading);
+  view.pitch = (pano === first.pano && first.pitch != null) ? first.pitch : 0;
 
-  $('pointsBtn').hidden = !checking || !tour.cloud;
-  if (!tour.cloud) {
-    document.querySelector('.views').hidden = true;
-    $('measureBtn').hidden = true;
-  }
-  minimap = new MiniMap($('planCanvas'), tour, tourUrl, visit);
-  buildMarkers();
+  minimap = new MiniMap($('planCanvas'), tour, tourUrl, (id) => { stopPlaying(); goTo(byId.get(id)); });
+  editor = new Editor($('editor'), {
+    tour, notes, tourUrl, byId,
+    current: () => current,
+    view: () => ({ ...view }),
+    goTo: (pano) => { stopPlaying(); return goTo(pano); },
+    lookAt: (position, from) => lookAtPoint(new THREE.Vector3().fromArray(position), from),
+    setTool: async (next) => {
+      if (next) { stopPlaying(); if (mode !== 'inside') await enter(current); }
+      setTool(next);
+    },
+    tool: () => tool,
+    toast,
+  });
+  notes.onChange((what) => { refresh(what); editor.changed(what); });
 
-  const first = byId.get(decodeURIComponent(location.hash.slice(1))) || byId.get(tour.start) || tour.panos[0];
-  eye.fromArray(first.position);
-  view.yaw = first.heading;
-  if (first.links.length) {                         // start by facing the way onward
-    const onward = byId.get(first.links[0]).position;
-    view.yaw = THREE.MathUtils.radToDeg(Math.atan2(onward[1] - first.position[1], onward[0] - first.position[0]));
-  }
-  busy = true;
-  await showPano(first, 0);
-  busy = false;
-  hint(first.links.length ? `Drag to look around. ${TAP} a ring on the floor to move.` : 'Drag to look around.', 7000);
+  const next = newLayer(pano);
+  await next.loadPreview();
+  arrive(pano, next);
+  refresh();
+  syncViewButtons();
+  if (!coarse && innerWidth >= 900 && tour.floorplan) toggle($('mapBtn'), $('plan'), true);
+  if (!tour.panos.some((p) => p.depth)) { $('dollBtn').hidden = $('planBtn').hidden = $('measureBtn').hidden = true; }
+  $('modeSwitch').hidden = !canSwitchMode;
+  $('asVisitor').addEventListener('click', () => setOwner(false));
+  $('asOwner').addEventListener('click', () => setOwner(true));
+
+  if (owner) setOwner(true);
+  else if (linked) start();
+  else showIntro();
   invalidate();
 }
 
-start();
+boot();

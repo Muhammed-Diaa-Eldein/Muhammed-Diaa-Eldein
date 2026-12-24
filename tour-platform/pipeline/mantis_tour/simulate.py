@@ -313,12 +313,13 @@ def _euler_quat(roll, pitch, yaw):
 
 def walk_path(stops: list[dict], rng: np.random.Generator, *, rate: float = 10.0,
               scanner_height: float = 1.33, stand: float = 14.0, speed: float = 0.7,
-              t_start: float = 5000.0):
+              t_start: float = 5000.0, order: list | None = None, start=(1.0, 1.0)):
     """Carry the tripod from stop to stop. Returns the path and each stop's time window."""
-    order = [0, 1, 2, ("pass", 1), 3, 4, 5, ("pass", 4), ("pass", 3), 6, 7]
+    if order is None:
+        order = [0, 1, 2, ("pass", 1), 3, 4, 5, ("pass", 4), ("pass", 3), 6, 7]
     dt = 1.0 / rate
     xs, ys, zs, yaws, rolls, pitches, windows = [], [], [], [], [], [], {}
-    pos = np.array([1.0, 1.0])
+    pos = np.array(start, float)
     yaw = 0.0
 
     def still(seconds, at, facing):

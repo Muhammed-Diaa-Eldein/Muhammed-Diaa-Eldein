@@ -9,6 +9,7 @@ export class MiniMap {
     this.canvas = canvas;
     this.tour = tour;
     this.onPick = onPick;
+    this.places = tour.panos;
     this.image = null;
     this.state = { current: null, yaw: 0, fov: 70, showCone: true };
 
@@ -39,6 +40,12 @@ export class MiniMap {
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
 
+  /** Which places to draw: a visitor does not see the ones the owner has hidden. */
+  setPlaces(list) {
+    this.places = list;
+    this.draw();
+  }
+
   set(state) {
     Object.assign(this.state, state);
     this.draw();
@@ -52,7 +59,7 @@ export class MiniMap {
   _nearest(cx, cy, within) {
     const width = this.canvas.clientWidth;
     let best = null, bestD = within;
-    for (const p of this.tour.panos) {
+    for (const p of this.places) {
       const [px, py] = this._toCanvas(p.position[0], p.position[1], width);
       const d = Math.hypot(px - cx, py - cy);
       if (d < bestD) { best = p; bestD = d; }
@@ -82,9 +89,10 @@ export class MiniMap {
     g.lineWidth = 1;
     g.strokeStyle = 'rgba(233, 242, 220, 0.22)';
     g.setLineDash([2, 4]);
-    for (const p of this.tour.panos) {
+    const shown = new Set(this.places.map((p) => p.id));
+    for (const p of this.places) {
       for (const id of p.links) {
-        if (id < p.id) continue;
+        if (id < p.id || !shown.has(id)) continue;
         const [x0, y0] = at(p), [x1, y1] = at(byId.get(id));
         g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
       }
@@ -108,7 +116,7 @@ export class MiniMap {
       g.fill();
     }
 
-    for (const p of this.tour.panos) {
+    for (const p of this.places) {
       const [x, y] = at(p);
       const here = current && p.id === current.id;
       g.beginPath();

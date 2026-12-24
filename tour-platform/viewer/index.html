@@ -4,42 +4,102 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mantis Tours</title>
-<meta name="claude:search" content="A 360 virtual tour viewer for apartments, in the style of a property walkthrough. You drag to look around a room, click rings on the floor to move between photos, follow your position on a floor plan, switch to a dollhouse view of the scanned point cloud, and measure distances. Dark green panels over full-screen photos.">
+<meta name="claude:search" content="A 360 virtual tour of an apartment, in the style of a property walkthrough. Visitors drag to look around, click the floor to walk between photos through real 3D space, open a dollhouse and a floor plan, measure, and read notes pinned to surfaces. An owner view adds and edits the notes, place names and opening view.">
 <link rel="stylesheet" href="src/style.css">
 </head>
 <body>
-<canvas id="view" tabindex="0" aria-label="360 view. Drag to look around, use the arrow keys to turn."></canvas>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-inside" viewBox="0 0 24 24"><path d="M3.500 4.500h17v15h-17z"/><path d="M3.500 4.500l5 4.500h7l5-4.500M3.500 19.500l5-5.500h7l5 5.500M8.500 9v5M15.500 9v5"/></symbol>
+    <symbol id="i-doll" viewBox="0 0 24 24"><path d="M12 3.200l8.300 4.400v8.800L12 20.800l-8.300-4.400V7.600z"/><path d="M3.700 7.600L12 12l8.300-4.400M12 12v8.800"/></symbol>
+    <symbol id="i-plan" viewBox="0 0 24 24"><path d="M4 4.500h16v15H4z"/><path d="M4 11h6.500M13.500 11H20M12 4.500v4M12 13.500v6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.200v13.600L19 12z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.500 5.500v13M15.500 5.500v13"/></symbol>
+    <symbol id="i-places" viewBox="0 0 24 24"><path d="M3.500 6.500h7v5h-7zM13.500 6.500h7v5h-7zM3.500 14.500h7v3h-7zM13.500 14.500h7v3h-7z"/></symbol>
+    <symbol id="i-measure" viewBox="0 0 24 24"><path d="M3 15.500L15.500 3 21 8.500 8.500 21z"/><path d="M7 11.500l2 2M10 8.500l2 2M13 5.500l2 2"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3.500M7.500 8L12 3.500 16.500 8"/><path d="M5 12v7.500h14V12"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M3.500 6.500L9 4l6 2.500L20.500 4v13.500L15 20l-6-2.500L3.500 20z"/><path d="M9 4v13.500M15 6.500V20"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M12 21s6.500-5.800 6.500-11A6.500 6.500 0 0 0 5.500 10c0 5.200 6.500 11 6.500 11z"/><circle cx="12" cy="10" r="2.200"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16M9.500 5.900A8.700 8.700 0 0 1 12 5.500c6 0 9.500 6.500 9.500 6.500a17 17 0 0 1-2.700 3.500M6.200 7.600A16 16 0 0 0 2.500 12S6 18.500 12 18.500a8.500 8.500 0 0 0 3.400-.7"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 12.500h9l1-12.500"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  </defs>
+</svg>
 
-<header class="where">
-  <p class="tour-title" id="tourTitle"></p>
-  <button class="room" id="roomButton" type="button" aria-expanded="false" aria-controls="roomList">
-    <span id="roomName"></span>
-    <svg viewBox="0 0 12 8" width="12" height="8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  </button>
-  <ul class="room-list" id="roomList" hidden></ul>
-</header>
+<div class="stage" id="stage">
+  <canvas id="view" tabindex="0" aria-label="360 view. Drag to look around, click the floor to move, use the arrow keys to turn and walk."></canvas>
+  <div id="overlay" aria-hidden="true"></div>
+  <div id="pins"></div>
 
-<nav class="tools" aria-label="View and tools">
-  <div class="views" role="group" aria-label="View">
-    <button type="button" id="walkBtn" aria-pressed="true">Walk through</button>
-    <button type="button" id="dollBtn" aria-pressed="false">Dollhouse</button>
+  <header class="where" id="where">
+    <p class="tour-title" id="tourTitle"></p>
+    <p class="place" id="placeName" aria-live="polite"></p>
+  </header>
+
+  <div class="mode-switch" id="modeSwitch" role="group" aria-label="Who is looking" hidden>
+    <button type="button" id="asVisitor" aria-pressed="true">Visitor</button>
+    <button type="button" id="asOwner" aria-pressed="false">Owner</button>
   </div>
-  <button type="button" class="tool" id="measureBtn" aria-pressed="false">Measure</button>
-  <button type="button" class="tool" id="pointsBtn" aria-pressed="false" hidden>Scan points</button>
-</nav>
 
-<aside class="plan" id="plan" aria-label="Floor plan">
-  <canvas id="planCanvas"></canvas>
-  <button type="button" class="plan-toggle" id="planToggle" aria-expanded="true" aria-controls="planCanvas">Hide plan</button>
-</aside>
+  <aside class="plan" id="plan" aria-label="Map of the apartment" hidden>
+    <canvas id="planCanvas"></canvas>
+  </aside>
 
-<p class="hint" id="hint" role="status" hidden></p>
-<div id="labels" aria-hidden="true"></div>
+  <div class="strip" id="strip" hidden>
+    <ul id="stripList"></ul>
+  </div>
 
-<div class="message" id="message" hidden>
-  <h1 id="messageTitle"></h1>
-  <p id="messageBody"></p>
+  <nav class="bar" id="bar" aria-label="Tour controls">
+    <div class="cluster">
+      <button type="button" class="icon" id="playBtn" aria-pressed="false" aria-label="Play the tour" title="Play the tour"><svg><use href="#i-play"/></svg></button>
+      <button type="button" class="icon" id="placesBtn" aria-pressed="false" aria-label="Places" title="Places"><svg><use href="#i-places"/></svg></button>
+      <button type="button" class="icon" id="mapBtn" aria-pressed="false" aria-label="Map" title="Map"><svg><use href="#i-map"/></svg></button>
+    </div>
+    <div class="views" role="group" aria-label="View">
+      <button type="button" id="insideBtn" aria-pressed="true"><svg><use href="#i-inside"/></svg><span>Inside</span></button>
+      <button type="button" id="dollBtn" aria-pressed="false"><svg><use href="#i-doll"/></svg><span>Dollhouse</span></button>
+      <button type="button" id="planBtn" aria-pressed="false"><svg><use href="#i-plan"/></svg><span>Floor plan</span></button>
+    </div>
+    <div class="cluster end">
+      <button type="button" class="icon" id="measureBtn" aria-pressed="false" aria-label="Measure" title="Measure"><svg><use href="#i-measure"/></svg></button>
+      <button type="button" class="icon" id="shareBtn" aria-label="Copy a link to this view" title="Copy a link to this view"><svg><use href="#i-share"/></svg></button>
+      <button type="button" class="icon" id="fullBtn" aria-label="Full screen" title="Full screen"><svg><use href="#i-full"/></svg></button>
+    </div>
+  </nav>
+
+  <article class="card" id="noteCard" hidden>
+    <button type="button" class="card-close" id="noteClose" aria-label="Close the note"><svg><use href="#i-close"/></svg></button>
+    <h2 id="noteTitle"></h2>
+    <p id="noteText"></p>
+    <a id="noteLink" target="_blank" rel="noopener"></a>
+  </article>
+
+  <p class="hint" id="hint" role="status" hidden></p>
+  <p class="toast" id="toast" role="status" hidden></p>
+
+  <section class="intro" id="intro" hidden>
+    <div class="intro-text">
+      <p class="intro-by">Mantis Tours</p>
+      <h1 id="introTitle"></h1>
+      <p class="intro-line" id="introLine"></p>
+      <div class="intro-actions">
+        <button type="button" class="primary" id="startBtn"><svg><use href="#i-play"/></svg>Start the tour</button>
+        <a class="quiet" id="contactBtn" target="_blank" rel="noopener" hidden></a>
+      </div>
+    </div>
+  </section>
+
+  <div class="message" id="message" hidden>
+    <h1 id="messageTitle"></h1>
+    <p id="messageBody"></p>
+  </div>
 </div>
+
+<aside class="editor" id="editor" aria-label="Owner tools" hidden></aside>
 
 <script type="module" src="src/main.js"></script>
 </body>

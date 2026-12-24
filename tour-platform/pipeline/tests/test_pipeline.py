@@ -54,6 +54,12 @@ def test_build_matches_truth(job, truth, tmp_path, mode):
     assert tour["build"]["matchedBy"] == mode
     assert abs(tour["floorZ"]) < 0.03
     assert (tmp_path / "tour" / "floorplan.png").exists()
+    assert tour["cloud"] is None and not (tmp_path / "tour" / "cloud.bin").exists()
+
+
+def test_thinned_cloud_is_written_on_request(job, tmp_path):
+    tour = build(job, tmp_path / "tour", skip_tiles=True, viewer_points=50_000, log=lambda *_: None)
+    assert 0 < tour["cloud"]["count"] <= 50_000
     assert (tmp_path / "tour" / "cloud.bin").stat().st_size == tour["cloud"]["count"] * 15
 
 

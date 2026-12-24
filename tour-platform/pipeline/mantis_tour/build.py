@@ -26,8 +26,11 @@ from pathlib import Path
 import numpy as np
 
 from . import __version__
+from PIL import Image
+
 from .cloud import Occupancy, ceiling_height, floor_height, read_cloud, thin, write_viewer_cloud
-from .floorplan import make_floorplan
+from .depth import depth_from_cloud, open_view, perspective_view, write_depth_png
+from .floorplan import make_floor_colour, make_floorplan
 from .links import build_links
 from .photos import MatchError, list_photos, match_by_marks, match_by_order, match_by_time, read_marks
 from .rig import Rig
@@ -52,7 +55,7 @@ def _slug(text: str) -> str:
 
 
 def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset: float | None = None,
-          min_stop: float = 6.0, link_distance: float = 7.0, viewer_points: int = 1_500_000,
+          min_stop: float = 6.0, link_distance: float = 7.0, viewer_points: int = 0,
           skip_tiles: bool = False, log=print) -> dict:
     job, out = Path(job), Path(out)
     started = time.time()
@@ -125,6 +128,7 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
     out.mkdir(parents=True, exist_ok=True)
     cloud_path = _find(job, ["cloud.ply", "cloud.xyz", "pointcloud.ply"])
     occupancy = None
+    cloud = None
     floor_z = float(positions[:, 2].min() - 1.5)
     floorplan_info = cloud_info = ceiling_z = None
     if cloud_path is not None:
@@ -134,10 +138,15 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
         ceiling_z = round(ceiling_height(cloud), 4)
         occupancy = Occupancy(cloud, voxel=0.05)
         floorplan_info = make_floorplan(cloud, out / "floorplan.png", floor_z)
-        small = thin(cloud, 0.02, max_points=viewer_points)
-        cloud_info = write_viewer_cloud(out / "cloud.bin", small)
-        cloud_info["bounds"] = [small.xyz.min(axis=0).tolist(), small.xyz.max(axis=0).tolist()]
-        log(f"  floor at z={floor_z:.2f} m, viewer copy has {len(small):,} points")
+        floorplan_info["floor"] = make_floor_colour(cloud, out / "floor.png", floor_z, floorplan_info)
+        log(f"  floor at z={floor_z:.2f} m, ceiling at z={ceiling_z:.2f} m")
+        if viewer_points > 0:
+            # The viewer draws the model from the photos and their depth pictures. A thinned copy
+            # of the points is only for other tools that want one.
+            small = thin(cloud, 0.02, max_points=viewer_points)
+            cloud_info = write_viewer_cloud(out / "cloud.bin", small)
+            cloud_info["bounds"] = [small.xyz.min(axis=0).tolist(), small.xyz.max(axis=0).tolist()]
+            log(f"  thinned copy of the cloud: {len(small):,} points")
     else:
         log("No point cloud in the job: every nearby pair of photos is linked, and there is "
             "no floor plan, dollhouse or measuring.")
@@ -160,15 +169,30 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
             "stop": {"from": round(p.stop.t0 - t_start, 2), "to": round(p.stop.t1 - t_start, 2),
                      "spread": round(p.stop.spread, 4)},
         }
+        folder = out / "panos" / pid
+        folder.mkdir(parents=True, exist_ok=True)
+        entry["view"] = entry["heading"]
+        depth = None
+        if cloud is not None:
+            # how far away every direction of this photo is, read from the cloud
+            depth = depth_from_cloud(cloud.xyz, positions[i], headings[i], width=1024,
+                                     floor_z=floor_z, ceiling_z=ceiling_z)
+            entry["depth"] = write_depth_png(folder / "depth.png", depth)
+            entry["view"] = round(open_view(depth, headings[i]), 1)
         if not skip_tiles:
             log(f"  cutting tiles for {p.name}")
-            entry["tiles"] = make_tiles(p.path, out / "panos" / pid)
+            entry["tiles"] = make_tiles(p.path, folder)
+            with Image.open(p.path) as im:
+                if depth is not None:
+                    entry["view"] = round(open_view(depth, headings[i], im), 1)
+                perspective_view(im, headings[i], entry["view"]).save(folder / "thumb.jpg", quality=82)
+            entry["thumb"] = "thumb.jpg"
         panos.append(entry)
     for i, entry in enumerate(panos):
         entry["links"] = [panos[j]["id"] for j in links[i]]
 
     tour = {
-        "format": "mantis-tour", "version": 1,
+        "format": "mantis-tour", "version": 2,
         "title": meta.get("title", job.name), "client": meta.get("client", ""),
         "builtWith": f"mantis_tour {__version__}",
         "units": "metres", "up": "z",
@@ -186,6 +210,9 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
         },
     }
     (out / "tour.json").write_text(json.dumps(tour, indent=1, ensure_ascii=False), encoding="utf-8")
+    # What the owner added (notes, names, opening view). A rebuild never overwrites it.
+    if (job / "annotations.json").exists() and not (out / "annotations.json").exists():
+        (out / "annotations.json").write_bytes((job / "annotations.json").read_bytes())
     log(f"Tour written to {out}  ({len(panos)} photos, {sum(len(l) for l in links) // 2} links)")
     return tour
 
@@ -200,7 +227,8 @@ def main(argv=None) -> int:
                     help="scanner time minus camera time in seconds, when already known")
     ap.add_argument("--min-stop", type=float, default=6.0, help="shortest pause that counts as a stop, seconds")
     ap.add_argument("--link-distance", type=float, default=7.0, help="longest arrow between two photos, metres")
-    ap.add_argument("--viewer-points", type=int, default=1_500_000, help="most points kept for the dollhouse")
+    ap.add_argument("--viewer-points", type=int, default=0,
+                    help="also write cloud.bin, a thinned copy of the cloud with at most this many points")
     ap.add_argument("--skip-tiles", action="store_true", help="positions only, do not cut photo tiles")
     args = ap.parse_args(argv)
     try:
