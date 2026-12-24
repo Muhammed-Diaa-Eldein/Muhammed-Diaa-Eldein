@@ -243,7 +243,11 @@ const FRAGMENT = /* glsl */`
     if (vRange > maxRange) discard;
     float lod = log2(max(1.0, lodScale * distance(vWorld, cameraPosition) / max(vRange, 0.05)));
     if (contours) {
-      float line = 1.0 - smoothstep(0.035, 0.075, abs(fract(vRange * 4.0) - 0.5));
+      // one line per 25 cm, kept about two pixels wide however steeply the surface is seen
+      float steps = vRange * 4.0;
+      float w = max(fwidth(steps), 1e-4);
+      float line = 1.0 - smoothstep(w * 0.8, w * 1.8, abs(fract(steps) - 0.5));
+      line *= 1.0 - smoothstep(0.2, 0.45, w);           // too dense to read: fade out
       gl_FragColor = vec4(0.65, 0.86, 0.37, line * 0.9);
     } else {
       gl_FragColor = vec4(photo(vDir, lod), opacity);

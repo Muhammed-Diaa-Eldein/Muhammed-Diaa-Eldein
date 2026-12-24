@@ -27,6 +27,8 @@ if (!tourUrl.endsWith('/')) tourUrl += '/';
 // The owner's tools open with ?edit. A page can also offer the Visitor / Owner switch to everyone
 // by putting data-mode-switch on <html>, which is how the demo shows both sides.
 const checking = params.has('check');   // ?check draws the scan's shape over the photo, to confirm they line up
+// set on the page when it is shown inside another site's frame that blocks downloads and has its own share link
+const embedded = document.documentElement.hasAttribute('data-embedded');
 const canSwitchMode = document.documentElement.hasAttribute('data-mode-switch') || params.has('edit');
 let owner = params.has('edit');
 
@@ -1132,6 +1134,7 @@ $('measureBtn').addEventListener('click', async () => {
   if (mode !== 'inside') await enter(current);
   setTool('measure');
 });
+$('shareBtn').hidden = embedded;
 $('shareBtn').addEventListener('click', async () => {
   const url = `${location.href.split('#')[0]}#${current.id}`;
   try {
@@ -1239,7 +1242,7 @@ function fail(title, body) {
   for (const id of ['bar', 'where', 'plan']) $(id).hidden = true;
 }
 
-async function boot() {
+async function boot(carried = {}) {
   let response;
   try {
     response = await fetch(`${tourUrl}tour.json`, { cache: 'no-cache' });
@@ -1257,6 +1260,10 @@ async function boot() {
   }
   byId = new Map(tour.panos.map((p) => [p.id, p]));
   notes = await new Notes(tourUrl).load(canSwitchMode);
+  // the host page can reload this one when a new version is published: carry unsaved edits across
+  if (carried.draft && canSwitchMode) notes.replace(carried.draft);
+  if (carried.owner && canSwitchMode) owner = true;
+  hot?.snapshot?.(() => ({ draft: notes.draft ? notes.data : null, owner }));
   space = new Space(tourUrl, renderer);
   document.title = `${notes.title(tour)} · Mantis Tours`;
 
@@ -1279,6 +1286,7 @@ async function boot() {
     },
     tool: () => tool,
     toast,
+    embedded,
   });
   notes.onChange((what) => { refresh(what); editor.changed(what); });
 
@@ -1299,4 +1307,5 @@ async function boot() {
   invalidate();
 }
 
-boot();
+const hot = window.claude?.hot;
+if (hot?.ready) hot.ready((data) => boot(data || {})); else boot(hot?.data ?? {});

@@ -64,7 +64,10 @@ def build_all(jobs_root: str | Path, tours_root: str | Path, *, force: bool = Fa
     index = []
     for tour_file in sorted(tours_root.glob("*/*/tour.json")):
         tour = json.loads(tour_file.read_text(encoding="utf-8"))
+        panos = {p["id"]: p for p in tour.get("panos", [])}
+        first = panos.get(tour.get("start")) or next(iter(panos.values()), {})
         index.append({
+            "cover": f"panos/{first['id']}/{first['thumb']}" if first.get("thumb") else None,
             "client": tour.get("client") or tour_file.parent.parent.name,
             "title": tour.get("title") or tour_file.parent.name,
             "path": tour_file.parent.relative_to(tours_root).as_posix() + "/",

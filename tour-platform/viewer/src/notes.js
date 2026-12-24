@@ -120,8 +120,10 @@ export class Notes {
     this.changed('measures');
   }
 
+  text() { return JSON.stringify(this.data, null, 1); }
+
   download() {
-    const blob = new Blob([JSON.stringify(this.data, null, 1)], { type: 'application/json' });
+    const blob = new Blob([this.text()], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'annotations.json';

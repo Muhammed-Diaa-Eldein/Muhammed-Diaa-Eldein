@@ -309,13 +309,25 @@ export class Editor {
         host.toast('That file is not a Mantis notes file.');
       }
     });
+    // a page shown inside another site's frame is often not allowed to start a download
+    const take = host.embedded ? 'Copy the file' : 'Download the file';
     const status = !notes.draft ? 'Nothing changed yet.'
-      : notes.kept === false ? 'This browser blocks saving, so changes last until the page closes. Download the file to keep them.'
-        : 'Changes are saved in this browser only. Download the file to publish them.';
+      : notes.kept === false ? `This browser blocks saving, so changes last until the page closes. ${take} to keep them.`
+        : `Changes are saved in this browser only. ${take} to publish them.`;
+    const copy = async () => {
+      try {
+        await navigator.clipboard.writeText(notes.text());
+        host.toast('Copied. Save it as annotations.json in the tour folder.');
+      } catch {
+        host.toast('Copying is blocked here.');
+      }
+    };
     this.foot.replaceChildren(
       el('p', { class: 'ed-status', text: status }),
       el('div', { class: 'ed-actions' },
-        el('button', { type: 'button', class: 'ed-primary', text: 'Download the file', onclick: () => notes.download() }),
+        host.embedded
+          ? el('button', { type: 'button', class: 'ed-primary', text: 'Copy the file', onclick: copy })
+          : el('button', { type: 'button', class: 'ed-primary', text: 'Download the file', onclick: () => notes.download() }),
         el('button', { type: 'button', class: 'ed-quiet', text: 'Load a file', onclick: () => file.click() }),
         notes.draft ? this.confirmFoot() : null),
       file);
