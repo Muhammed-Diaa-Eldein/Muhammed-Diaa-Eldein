@@ -36,8 +36,10 @@ Not run, and to be checked on the real setup:
   behaves differently on Windows is swapping a rebuilt tour into place while a
   visitor has one of its files open; the code waits and retries, then falls
   back to copying the new files over the old ones. That path has not been run.
-- **The phone app** against this server. The API below was written from the
-  shared contract; the two have not been connected yet.
+- **The phone app on a phone.** Its upload code has been run against this
+  server (`app-android`, `RealOfficeServerTest`: a cut upload resumed, a
+  changed `job.json` replaced, `sent` answered what was missing, and with a
+  scan path the tour was built). The app itself has not been built or run.
 - **Really large files.** The largest upload tested is 48 MB in one request
   and 20 MB in pieces. Files of several GB follow the same code path (bytes go
   straight to disk, memory does not grow), but none has been sent.
@@ -217,10 +219,11 @@ Client and apartment names in addresses must be percent-encoded (a space is
 | `GET /api/jobs` | `200`, a JSON array of jobs (see below), newest change first |
 | `POST /api/jobs` with `{"client", "apartment", "title"?}` | `201` and the job when it is new, `200` and the job when it already exists (capitals are ignored when matching). `400` for a name that cannot be a folder |
 | `GET /api/jobs/{client}/{apartment}` | The job, plus `file_list`: `[{"path", "size", "complete"}]` |
-| `HEAD /api/jobs/{client}/{apartment}/files/{path}` | `200` with header `Upload-Offset: <bytes already stored>` (`0` if none) and `Upload-Complete: 1` or `0` |
+| `HEAD /api/jobs/{client}/{apartment}/files/{path}` | `200` with header `Upload-Offset: <bytes already stored>` (`0` if none) and `Upload-Complete: 1` or `0`. A finished file of 64 MB or less also carries `Upload-Sha256`, so the phone can tell that a file it changed is not the one stored here |
 | `PUT /api/jobs/{client}/{apartment}/files/{path}?offset=N` | Raw body is the next piece. `200 {"offset": <new size>, "complete": true/false}` when `N` equals the stored size. `409 {"detail", "offset": <stored size>}` (and the `Upload-Offset` header) when it does not; nothing is stored |
 | the same, with header `Upload-Complete: 1` | Marks the last piece. With `Upload-Sha256: <hex>` the whole file is checked: on a mismatch the file is removed and the answer is `422 {"detail", "offset": 0}` |
 | `DELETE /api/jobs/{client}/{apartment}/files/{path}` | Removes a file, finished or not |
+| `POST /api/jobs/{client}/{apartment}/sent` | For the phone: "I have sent what I have". Builds nothing and closes no unfinished upload. Answers the job plus `waiting_for`: a sentence about what is still missing, or null |
 | `POST /api/jobs/{client}/{apartment}/finish` | Queues the build and answers with the job. `409` with a sentence when the scan path or the photos are missing |
 | `POST /api/jobs/{client}/{apartment}/build` | Build again. Same as `finish` |
 | `POST /api/jobs/{client}/{apartment}/cancel` | Takes a waiting job out of the queue, or stops the build that is running |

@@ -32,7 +32,7 @@ from .builds import BuildQueue, tail
 from .config import Settings
 from .db import Database, clean_email
 from .names import BadName, inside, safe_name, safe_relpath
-from .uploads import UploadError, Uploads, list_files, promote_parts, remove, stored
+from .uploads import UploadError, Uploads, file_sha256, list_files, promote_parts, remove, stored
 
 COOKIE = "mantis_session"
 PAGES = Path(__file__).parent / "pages"
@@ -40,6 +40,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 TRAJECTORY_NAMES = ("trajectory.txt", "trajectory.tum", "traj.txt", "poses.txt")
 PHOTO_TYPES = (".jpg", ".jpeg", ".png")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+SHA_ON_HEAD_BYTES = 64 * 1024 * 1024
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 
 PAGE_HEADERS = {
@@ -389,8 +390,14 @@ def create_app(settings: Settings) -> FastAPI:
     @app.head("/api/jobs/{client}/{apartment}/files/{path:path}")
     def file_offset(client: str, apartment: str, path: str, _user: dict = Depends(staff)):
         job = find_job(client, apartment)
-        size, done = stored(inside(job_dir(job), safe_relpath(path)))
-        return Response(headers={"Upload-Offset": str(size), "Upload-Complete": "1" if done else "0"})
+        target = inside(job_dir(job), safe_relpath(path))
+        size, done = stored(target)
+        headers = {"Upload-Offset": str(size), "Upload-Complete": "1" if done else "0"}
+        if done and size <= SHA_ON_HEAD_BYTES:
+            # lets the phone see that a file it changed (job.json after a room was renamed)
+            # is not the one the office holds; large files are not read for a question
+            headers["Upload-Sha256"] = file_sha256(target)
+        return Response(headers=headers)
 
     @app.put("/api/jobs/{client}/{apartment}/files/{path:path}")
     async def put_file(client: str, apartment: str, path: str, request: Request,
@@ -446,6 +453,15 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/api/jobs/{client}/{apartment}/finish")
     def finish_job(client: str, apartment: str, _user: dict = Depends(staff)):
         return queue_build(client, apartment)
+
+    @app.post("/api/jobs/{client}/{apartment}/sent")
+    def phone_has_sent(client: str, apartment: str, _user: dict = Depends(staff)):
+        """The phone has sent what it has. Nothing is built and no unfinished upload is touched:
+        the scanner's files usually come later, from a computer, and that upload says "finish"."""
+        job = find_job(client, apartment)
+        answer = present(job, files=True)
+        answer["waiting_for"] = None if job["status"] in ("queued", "building") else missing_for_build(job_dir(job))
+        return answer
 
     @app.post("/api/jobs/{client}/{apartment}/build")
     def build_again(client: str, apartment: str, _user: dict = Depends(staff)):

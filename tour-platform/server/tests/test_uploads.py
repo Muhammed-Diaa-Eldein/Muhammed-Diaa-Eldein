@@ -271,3 +271,34 @@ def test_a_big_file_is_streamed_to_disk(job):
     assert file_sha256(folder / "cloud.las") == digest.hexdigest()
     grown_mb = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) / 1024
     assert grown_mb < 24, f"memory grew by {grown_mb:.0f} MB while receiving 48 MB"
+
+
+def test_the_phone_says_it_has_sent_what_it_has(job):
+    """`sent` never builds and never closes an upload that is still running from another computer."""
+    staff, base, folder = job
+    photo = os.urandom(3000)
+    staff.put(f"{base}/files/photos/a.jpg?offset=0", data=photo, headers={"Upload-Complete": "1", "Upload-Sha256": sha(photo)})
+    staff.put(f"{base}/files/cloud.ply?offset=0", data=b"half of a cloud")          # the office computer, mid-upload
+    said = staff.post(f"{base}/sent")
+    assert said.status == 200 and said.json()["status"] == "uploading"
+    assert "scan path" in said.json()["waiting_for"]
+    assert (folder / "cloud.ply.part").is_file() and not (folder / "cloud.ply").exists()
+    staff.put(f"{base}/files/trajectory.txt?offset=0", data=b"0 0 0 0 0 0 0 1\n", headers={"Upload-Complete": "1"})
+    again = staff.post(f"{base}/sent")
+    assert again.status == 200 and again.json()["waiting_for"] is None and again.json()["status"] == "uploading"
+    assert staff.post("/api/jobs/Palm%20Hills/Nothing/sent").status == 404
+
+
+def test_a_small_finished_file_tells_its_checksum(job):
+    """So the phone can see that the office holds an older job.json, remove it and send the new one."""
+    staff, base, folder = job
+    old, new = b'{"rooms": ["Kitchn"]}', b'{"rooms": ["Kitchen"]}'
+    staff.put(f"{base}/files/job.json?offset=0", data=old, headers={"Upload-Complete": "1", "Upload-Sha256": sha(old)})
+    asked = staff.head(f"{base}/files/job.json")
+    assert asked.headers["Upload-Complete"] == "1" and asked.headers["Upload-Sha256"] == sha(old)
+    assert staff.put(f"{base}/files/job.json?offset=0", data=new).status == 409      # it is never overwritten in place
+    assert staff.delete(f"{base}/files/job.json").status == 200
+    sent = staff.put(f"{base}/files/job.json?offset=0", data=new, headers={"Upload-Complete": "1", "Upload-Sha256": sha(new)})
+    assert sent.status == 200 and (folder / "job.json").read_bytes() == new
+    staff.put(f"{base}/files/photos/b.jpg?offset=0", data=b"unfinished")
+    assert "Upload-Sha256" not in staff.head(f"{base}/files/photos/b.jpg").headers
