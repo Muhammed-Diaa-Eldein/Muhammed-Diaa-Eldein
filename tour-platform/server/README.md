@@ -24,6 +24,11 @@ apartment):
   job with one dropped request and one half-uploaded 20 MB file, and the job
   is built; the viewer still works as plain files with no server.
 
+- One full job through the whole chain: the sample apartment (20 files,
+  34 MB) uploaded in 4 MB pieces by a script that speaks the phone app's
+  API, built in the queue with the 3D model (17 minutes on a 4-core computer
+  with no graphics card), then opened from its visitor link in Chromium.
+
 Not run, and to be checked on the real setup:
 
 - **Windows.** The code uses nothing Linux-only, but it has never been started
@@ -36,8 +41,6 @@ Not run, and to be checked on the real setup:
 - **Really large files.** The largest upload tested is 48 MB in one request
   and 20 MB in pieces. Files of several GB follow the same code path (bytes go
   straight to disk, memory does not grow), but none has been sent.
-- **A full build with the 3D model** through the queue. The tests build with
-  `--no-model --skip-tiles`, which takes seconds. The command is the same.
 - **Reaching it from the internet**, and https. See "Opening it to the
   internet" below.
 
