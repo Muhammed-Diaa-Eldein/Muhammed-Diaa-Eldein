@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mantis Field</string>
+
+    <!-- Words used everywhere -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="close">Close</string>
+    <string name="save">Save</string>
+    <string name="remove">Remove</string>
+    <string name="settings">Settings</string>
+    <string name="plain">%1$s</string>
+    <string name="unit_kb">%1$s KB</string>
+    <string name="unit_mb">%1$s MB</string>
+    <string name="unit_gb">%1$s GB</string>
+
+    <!-- Sign in -->
+    <string name="signin_title">Sign in to the office</string>
+    <string name="signin_intro">Finished jobs are sent to the office from this phone. You sign in once and the phone remembers.</string>
+    <string name="signin_server">Office address</string>
+    <string name="signin_server_hint">For example office.mantistours.com</string>
+    <string name="signin_email">E-mail</string>
+    <string name="signin_password">Password</string>
+    <string name="signin_remember">Keep me signed in on this phone</string>
+    <string name="signin_button">Sign in</string>
+    <string name="signin_working">Signing in…</string>
+    <string name="signin_skip">Not now, take photos first</string>
+    <string name="signin_skip_note">You can take photos without signing in. You will need to sign in before sending them.</string>
+    <string name="signin_error_address">This does not look like an address. Check for spaces and missing dots.</string>
+    <string name="signin_error_fields">Write your e-mail and password.</string>
+    <string name="signin_error_wrong">The e-mail or the password is not right.</string>
+    <string name="signin_error_unreachable">The office did not answer. Check the address, and that this phone has internet (mobile data or Wi-Fi with internet, not the camera\'s Wi-Fi).</string>
+    <string name="signin_error_other">The office answered, but something went wrong: %1$s</string>
+    <string name="signin_warn_http">This address starts with http, so the connection is not private. Use it only inside the office network.</string>
+    <string name="signed_in_as">Signed in as %1$s</string>
+    <string name="signed_out">Not signed in</string>
+    <string name="sign_out">Sign out</string>
+    <string name="sign_in">Sign in</string>
+
+    <!-- Jobs list -->
+    <string name="jobs_title">Jobs</string>
+    <string name="jobs_new">New job</string>
+    <string name="jobs_empty_title">No jobs yet</string>
+    <string name="jobs_empty_text">Start a new job when you arrive at an apartment.</string>
+    <string name="jobs_on_phone">On this phone</string>
+    <string name="jobs_at_office">At the office</string>
+    <string name="jobs_office_unavailable">The office list could not be loaded right now.</string>
+    <string name="job_photos">Photos: %1$d</string>
+    <string name="job_state_sent">Sent to office</string>
+    <string name="job_state_not_sent">Not sent yet</string>
+    <string name="job_state_on_camera">%1$d still on the camera</string>
+
+    <!-- New job -->
+    <string name="newjob_title">New job</string>
+    <string name="newjob_client">Client</string>
+    <string name="newjob_client_hint">Company or owner</string>
+    <string name="newjob_apartment">Apartment</string>
+    <string name="newjob_apartment_hint">For example Tower B, flat 12</string>
+    <string name="newjob_tour_title">Title of the tour (optional)</string>
+    <string name="newjob_note">The office files the job under these two names. Write them the way the office does.</string>
+    <string name="newjob_create">Start</string>
+    <string name="newjob_open_existing">This job is already on the phone. Open it</string>
+    <string name="newjob_error_name">Write a name here.</string>
+    <string name="newjob_error_long">This name is too long.</string>
+    <string name="newjob_error_create">The job could not be made on this phone: %1$s</string>
+
+    <!-- The three steps of a job -->
+    <string name="tab_photos">Photos</string>
+    <string name="tab_files">Files</string>
+    <string name="tab_send">Send</string>
+
+    <!-- Camera connection -->
+    <string name="cam_off_title">Camera not connected</string>
+    <string name="cam_steps">1. Turn the camera on.\n2. Join the camera\'s Wi-Fi on this phone.\n3. Come back and tap Connect.</string>
+    <string name="cam_no_internet_note">The camera\'s Wi-Fi has no internet, and that is normal. If the phone asks, choose to stay connected. The app reaches the office over mobile data by itself.</string>
+    <string name="cam_open_wifi">Open Wi-Fi settings</string>
+    <string name="cam_connect">Connect to camera</string>
+    <string name="cam_connecting">Looking for the camera…</string>
+    <string name="cam_join_here">Join the camera\'s Wi-Fi from here</string>
+    <string name="cam_join_name">Camera Wi-Fi name starts with</string>
+    <string name="cam_join_password">Camera Wi-Fi password</string>
+    <string name="cam_join_explain">Both are shown on the camera\'s screen, in its Wi-Fi settings. The phone will ask you to confirm.</string>
+    <string name="cam_join_button">Join</string>
+    <string name="cam_join_failed">The phone could not join that Wi-Fi. Check the name and password, and that the camera is on.</string>
+    <string name="cam_practice">Practise without a camera</string>
+    <string name="cam_practice_on">Practice camera. These photos are not real.</string>
+    <string name="cam_connected">%1$s connected</string>
+    <string name="cam_battery">Battery %1$d%%</string>
+    <string name="cam_battery_charging">Battery %1$d%%, charging</string>
+    <string name="cam_battery_low">Camera battery is low</string>
+    <string name="cam_space">%1$s free on the card</string>
+    <string name="cam_card_missing">There is no memory card in the camera.</string>
+    <string name="cam_card_full">The camera\'s memory card is full.</string>
+    <string name="cam_card_problem">The camera\'s memory card has a problem. Check it on the camera.</string>
+    <string name="cam_disconnect">Disconnect</string>
+    <string name="cam_refresh">Check camera</string>
+    <string name="cam_clock_far">The camera\'s date or time is off by about %1$s. The tour still works; only the photo names will show the wrong time.</string>
+    <string name="note_stitching">This camera is not joining its two lenses into one picture by itself. The office will have to stitch the photos before building the tour.</string>
+    <string name="note_selftimer">The camera\'s own self-timer is on. Switch it off on the camera, otherwise the photo times are recorded wrong.</string>
+    <string name="note_hdr_no_stitch">HDR stays off, because this camera cannot merge HDR photos by itself.</string>
+    <string name="note_hdr_missing">This camera does not offer HDR photos.</string>
+    <string name="note_settings">The camera did not accept the photo settings. Put it in Photo mode by hand.</string>
+
+    <!-- Camera problems -->
+    <string name="err_cam_unreachable">The camera did not answer. Is the phone still on the camera\'s Wi-Fi, and is the camera awake?</string>
+    <string name="err_cam_no_wifi">This phone is not on any Wi-Fi. Join the camera\'s Wi-Fi first.</string>
+    <string name="err_cam_not_camera">This Wi-Fi is not the camera\'s. Join the camera\'s Wi-Fi and try again.</string>
+    <string name="err_cam_not_activated">This camera has never been activated. Open it once in the Insta360 app, then come back.</string>
+    <string name="err_cam_not_ready">The camera is busy or in another mode. Put it in Photo mode and try again.</string>
+    <string name="err_cam_too_long">The camera took too long. Look on the camera whether the photo was saved, then try again.</string>
+    <string name="err_cam_unexpected">The camera answered in a way the app does not understand. Try again. If it happens again, restart the camera.</string>
+    <string name="err_cam_refused">The camera said no: %1$s</string>
+
+    <!-- Scanner start -->
+    <string name="scan_title">Scanner</string>
+    <string name="scan_button">I pressed Start on the scanner</string>
+    <string name="scan_explain">Tap this at the moment you press Start on the scanner. It helps the office line the photos up with the scan.</string>
+    <string name="scan_done">Scanner start noted at %1$s</string>
+    <string name="scan_again">Scan restarted? Tap to note it again</string>
+    <string name="scan_again_title">Note the scanner start again?</string>
+    <string name="scan_again_text">Do this only if you stopped the scan and started a new one.</string>
+
+    <!-- Taking photos -->
+    <string name="shoot_button">Take photo</string>
+    <string name="shoot_retake">Retake last</string>
+    <string name="shoot_hint">Put the tripod down, tap, and step out of view. Keep the tripod still until the second sound.</string>
+    <string name="shoot_countdown">Step out of view</string>
+    <string name="shoot_working">Taking the photo. Keep the tripod still.</string>
+    <string name="shoot_one_per_stop">One photo per stop. If a photo went wrong, use Retake instead of taking a second one.</string>
+    <string name="stops_title">Stops</string>
+    <string name="stops_empty">No photos yet</string>
+    <string name="stop_n">Stop %1$d</string>
+    <string name="stop_room_hint">Room name</string>
+    <string name="stop_room_add">Add room name</string>
+    <string name="stop_room_title">Room name for stop %1$d</string>
+    <string name="stop_on_phone">On the phone</string>
+    <string name="stop_on_camera">On the camera</string>
+    <string name="stop_delete_title">Remove this stop?</string>
+    <string name="stop_delete_text">The photo stays on the camera, but it will not be part of the tour.</string>
+    <string name="retake_title">Retake the last stop?</string>
+    <string name="retake_text">Only if the tripod has not moved. The new photo replaces the last one.</string>
+    <string name="retake_confirm">Retake</string>
+
+    <!-- Files -->
+    <string name="files_photos_title">Photos</string>
+    <string name="files_photos_none">No photos taken yet.</string>
+    <string name="files_photos_all">All %1$d photos are on the phone.</string>
+    <string name="files_photos_some">%1$d of %2$d photos are on the phone. The rest are still on the camera.</string>
+    <string name="files_pull">Copy photos from the camera</string>
+    <string name="files_pull_need_camera">Connect to the camera first, on the Photos step.</string>
+    <string name="files_pulling">Copying photo %1$d of %2$d</string>
+    <string name="files_pull_keep_open">Keep the app open and stay near the camera.</string>
+    <string name="files_pull_stop">Stop copying</string>
+    <string name="files_pull_failed">%1$d photos could not be copied. Stay close to the camera and try again.</string>
+    <string name="files_scanner_title">Scanner files</string>
+    <string name="files_scanner_text">If the scanner\'s exported files are on this phone, add them here. If not, the office adds them later.</string>
+    <string name="files_add">Add files</string>
+    <string name="files_none">No scanner files added.</string>
+    <string name="files_kind_title">What is this file?</string>
+    <string name="files_sent_as">Goes to the office as %1$s</string>
+    <string name="files_unreadable">The phone cannot open this file any more. Remove it and add it again.</string>
+    <string name="kind_trajectory">The scanner\'s path</string>
+    <string name="kind_cloud">The point cloud</string>
+    <string name="kind_rig">Where the camera sits on the scanner (rig.json)</string>
+    <string name="kind_marks">The scanner\'s own stop marks</string>
+    <string name="kind_other">Something else</string>
+
+    <!-- Send -->
+    <string name="send_title">Send to office</string>
+    <string name="send_explain">Sending uses mobile data or Wi-Fi with internet, not the camera\'s Wi-Fi. You can switch the camera off. Sending goes on with the screen off, and continues by itself if the connection drops.</string>
+    <string name="send_total">%1$s to send</string>
+    <string name="send_nothing_left">Nothing left to send.</string>
+    <string name="send_wifi_only">Wait for Wi-Fi, do not use mobile data</string>
+    <string name="send_wifi_only_note">Photos are about 30 MB each and a point cloud can be several GB.</string>
+    <string name="send_button">Send to office</string>
+    <string name="send_pause">Pause</string>
+    <string name="send_need_signin">Sign in to the office before sending.</string>
+    <string name="send_photos_missing">%1$d photos are still on the camera. Copy them first, on the Files step.</string>
+    <string name="send_no_photos">There is nothing to send yet.</string>
+    <string name="send_no_scanner_title">Send without the scanner files?</string>
+    <string name="send_no_scanner_text">The scanner\'s path is not among the files. The office will have to add it before the tour can be built.</string>
+    <string name="send_anyway">Send photos now</string>
+    <string name="send_state_waiting">Waiting for a connection. It starts by itself.</string>
+    <string name="send_state_connecting">Finding a way to the office…</string>
+    <string name="send_state_sending">Sending</string>
+    <string name="send_state_done">Everything is at the office.</string>
+    <string name="send_state_failed">Stopped</string>
+    <string name="send_file_sent">Sent</string>
+    <string name="err_office_unreachable">No connection to the office right now. It tries again by itself.</string>
+    <string name="err_office_signin">The sign-in has expired. Sign in again and sending continues where it stopped.</string>
+    <string name="err_office_not_allowed">This account may not send jobs. Ask the office.</string>
+    <string name="err_office_different">The office already has a different file with this name: %1$s. Ask the office to remove it, then send again.</string>
+    <string name="err_office_checksum">A file arrived damaged more than once: %1$s. Try again on a better connection.</string>
+    <string name="err_office_other">The office said: %1$s</string>
+    <string name="err_file_unreadable">A file on the phone could not be read: %1$s</string>
+    <string name="notif_channel">Sending to office</string>
+    <string name="notif_title">Sending %1$s</string>
+    <string name="notif_progress">%1$s of %2$s</string>
+    <string name="notif_waiting">Waiting for a connection</string>
+
+    <!-- Settings -->
+    <string name="settings_language">Language</string>
+    <string name="lang_system">Same as the phone</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ar">العربية</string>
+    <string name="settings_countdown">Seconds to step away before the photo</string>
+    <string name="settings_hdr">HDR photos</string>
+    <string name="settings_hdr_text">Better in rooms with bright windows. Only used when the camera merges the exposures by itself.</string>
+    <string name="settings_account">Office account</string>
+    <string name="settings_office_only">For the office</string>
+    <string name="settings_marks">Stop marks file</string>
+    <string name="settings_marks_text">Leave this off unless the office asks for it.</string>
+    <string name="marks_off">Off</string>
+    <string name="marks_since_start">Counted from the scanner start</string>
+    <string name="marks_phone_clock">On the phone\'s clock</string>
+    <string name="settings_camera_address">Camera address</string>
+    <string name="settings_clock_card">Clock check card</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="clockcard_text">Hold this screen in front of the camera and take a photo of it. The office reads the time in the photo to compare the clocks.</string>
+</resources>

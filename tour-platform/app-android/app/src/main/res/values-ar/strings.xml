@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">مانتس فيلد</string>
+
+    <!-- Words used everywhere -->
+    <string name="ok">تمام</string>
+    <string name="cancel">إلغاء</string>
+    <string name="back">رجوع</string>
+    <string name="close">إغلاق</string>
+    <string name="save">حفظ</string>
+    <string name="remove">حذف</string>
+    <string name="settings">الإعدادات</string>
+    <string name="plain">%1$s</string>
+    <string name="unit_kb">%1$s ك.ب</string>
+    <string name="unit_mb">%1$s م.ب</string>
+    <string name="unit_gb">%1$s ج.ب</string>
+
+    <!-- Sign in -->
+    <string name="signin_title">تسجيل الدخول للمكتب</string>
+    <string name="signin_intro">الشغل اللي بيخلص بيتبعت للمكتب من الموبايل ده. بتسجل الدخول مرة واحدة والموبايل بيفتكر.</string>
+    <string name="signin_server">عنوان المكتب</string>
+    <string name="signin_server_hint">مثلاً office.mantistours.com</string>
+    <string name="signin_email">البريد الإلكتروني</string>
+    <string name="signin_password">كلمة السر</string>
+    <string name="signin_remember">خليني مسجل دخول على الموبايل ده</string>
+    <string name="signin_button">دخول</string>
+    <string name="signin_working">جاري تسجيل الدخول…</string>
+    <string name="signin_skip">مش دلوقتي، هصور الأول</string>
+    <string name="signin_skip_note">تقدر تصور من غير تسجيل دخول. هتحتاج تسجل الدخول قبل ما تبعت الصور.</string>
+    <string name="signin_error_address">ده مش شكل عنوان. راجع المسافات والنقط.</string>
+    <string name="signin_error_fields">اكتب البريد الإلكتروني وكلمة السر.</string>
+    <string name="signin_error_wrong">البريد الإلكتروني أو كلمة السر مش صح.</string>
+    <string name="signin_error_unreachable">المكتب مردش. راجع العنوان، واتأكد إن الموبايل عليه إنترنت (باقة الموبايل أو واي فاي فيه إنترنت، مش واي فاي الكاميرا).</string>
+    <string name="signin_error_other">المكتب رد، بس حصلت مشكلة: %1$s</string>
+    <string name="signin_warn_http">العنوان ده بيبدأ بـ http، يعني الاتصال مش مؤمَّن. استخدمه جوه شبكة المكتب بس.</string>
+    <string name="signed_in_as">مسجل دخول باسم %1$s</string>
+    <string name="signed_out">مش مسجل دخول</string>
+    <string name="sign_out">تسجيل الخروج</string>
+    <string name="sign_in">تسجيل الدخول</string>
+
+    <!-- Jobs list -->
+    <string name="jobs_title">الشغل</string>
+    <string name="jobs_new">شغل جديد</string>
+    <string name="jobs_empty_title">مفيش شغل لسه</string>
+    <string name="jobs_empty_text">ابدأ شغل جديد أول ما توصل الشقة.</string>
+    <string name="jobs_on_phone">على الموبايل ده</string>
+    <string name="jobs_at_office">في المكتب</string>
+    <string name="jobs_office_unavailable">قايمة المكتب مش متاحة دلوقتي.</string>
+    <string name="job_photos">الصور: %1$d</string>
+    <string name="job_state_sent">اتبعت للمكتب</string>
+    <string name="job_state_not_sent">لسه متبعتش</string>
+    <string name="job_state_on_camera">%1$d لسه على الكاميرا</string>
+
+    <!-- New job -->
+    <string name="newjob_title">شغل جديد</string>
+    <string name="newjob_client">العميل</string>
+    <string name="newjob_client_hint">الشركة أو المالك</string>
+    <string name="newjob_apartment">الشقة</string>
+    <string name="newjob_apartment_hint">مثلاً برج ب، شقة 12</string>
+    <string name="newjob_tour_title">عنوان الجولة (اختياري)</string>
+    <string name="newjob_note">المكتب بيحفظ الشغل تحت الاسمين دول. اكتبهم زي ما المكتب بيكتبهم.</string>
+    <string name="newjob_create">ابدأ</string>
+    <string name="newjob_open_existing">الشغل ده موجود على الموبايل. افتحه</string>
+    <string name="newjob_error_name">اكتب اسم هنا.</string>
+    <string name="newjob_error_long">الاسم ده طويل قوي.</string>
+    <string name="newjob_error_create">مقدرناش نعمل الشغل على الموبايل: %1$s</string>
+
+    <!-- The three steps of a job -->
+    <string name="tab_photos">التصوير</string>
+    <string name="tab_files">الملفات</string>
+    <string name="tab_send">الإرسال</string>
+
+    <!-- Camera connection -->
+    <string name="cam_off_title">الكاميرا مش متوصلة</string>
+    <string name="cam_steps">1. شغّل الكاميرا.\n2. ادخل على واي فاي الكاميرا من الموبايل.\n3. ارجع هنا ودوس «اتصل».</string>
+    <string name="cam_no_internet_note">واي فاي الكاميرا مفيهوش إنترنت، وده طبيعي. لو الموبايل سألك، اختار إنك تفضل متصل. التطبيق بيوصل للمكتب عن طريق باقة الموبايل لوحده.</string>
+    <string name="cam_open_wifi">افتح إعدادات الواي فاي</string>
+    <string name="cam_connect">اتصل بالكاميرا</string>
+    <string name="cam_connecting">بندوّر على الكاميرا…</string>
+    <string name="cam_join_here">ادخل على واي فاي الكاميرا من هنا</string>
+    <string name="cam_join_name">اسم واي فاي الكاميرا بيبدأ بـ</string>
+    <string name="cam_join_password">كلمة سر واي فاي الكاميرا</string>
+    <string name="cam_join_explain">الاتنين مكتوبين على شاشة الكاميرا، في إعدادات الواي فاي. الموبايل هيطلب منك تأكيد.</string>
+    <string name="cam_join_button">ادخل</string>
+    <string name="cam_join_failed">الموبايل مقدرش يدخل على الواي فاي ده. راجع الاسم وكلمة السر، واتأكد إن الكاميرا شغالة.</string>
+    <string name="cam_practice">جرّب من غير كاميرا</string>
+    <string name="cam_practice_on">كاميرا تجريبية. الصور دي مش حقيقية.</string>
+    <string name="cam_connected">%1$s متصلة</string>
+    <string name="cam_battery">البطارية %1$d%%</string>
+    <string name="cam_battery_charging">البطارية %1$d%%، بتشحن</string>
+    <string name="cam_battery_low">بطارية الكاميرا ضعيفة</string>
+    <string name="cam_space">%1$s فاضية على الكارت</string>
+    <string name="cam_card_missing">مفيش كارت ميموري في الكاميرا.</string>
+    <string name="cam_card_full">كارت الميموري بتاع الكاميرا اتملى.</string>
+    <string name="cam_card_problem">كارت الميموري بتاع الكاميرا فيه مشكلة. راجعه من الكاميرا.</string>
+    <string name="cam_disconnect">اقطع الاتصال</string>
+    <string name="cam_refresh">افحص الكاميرا</string>
+    <string name="cam_clock_far">تاريخ أو ساعة الكاميرا مش مظبوطين بفرق حوالي %1$s. الجولة هتشتغل عادي؛ بس أسماء الصور هيبقى فيها وقت غلط.</string>
+    <string name="note_stitching">الكاميرا دي مش بتدمج العدستين في صورة واحدة لوحدها. المكتب هيحتاج يدمج الصور قبل ما يعمل الجولة.</string>
+    <string name="note_selftimer">مؤقت التصوير بتاع الكاميرا نفسها شغال. اقفله من الكاميرا، عشان أوقات الصور متتسجلش غلط.</string>
+    <string name="note_hdr_no_stitch">الـ HDR هيفضل مقفول، عشان الكاميرا دي مش بتدمج صور الـ HDR لوحدها.</string>
+    <string name="note_hdr_missing">الكاميرا دي مفيهاش صور HDR.</string>
+    <string name="note_settings">الكاميرا مقبلتش إعدادات التصوير. حطها على وضع الصور بإيدك.</string>
+
+    <!-- Camera problems -->
+    <string name="err_cam_unreachable">الكاميرا مردتش. الموبايل لسه على واي فاي الكاميرا؟ والكاميرا صاحية؟</string>
+    <string name="err_cam_no_wifi">الموبايل مش داخل على أي واي فاي. ادخل على واي فاي الكاميرا الأول.</string>
+    <string name="err_cam_not_camera">الواي فاي ده مش بتاع الكاميرا. ادخل على واي فاي الكاميرا وحاول تاني.</string>
+    <string name="err_cam_not_activated">الكاميرا دي عمرها ما اتفعّلت. افتحها مرة من تطبيق Insta360 وبعدين ارجع.</string>
+    <string name="err_cam_not_ready">الكاميرا مشغولة أو على وضع تاني. حطها على وضع الصور وحاول تاني.</string>
+    <string name="err_cam_too_long">الكاميرا اتأخرت قوي. بص على الكاميرا وشوف الصورة اتحفظت ولا لأ، وبعدين حاول تاني.</string>
+    <string name="err_cam_unexpected">الكاميرا ردت بشكل التطبيق مش فاهمه. حاول تاني. لو اتكررت، اقفل الكاميرا وشغلها.</string>
+    <string name="err_cam_refused">الكاميرا رفضت: %1$s</string>
+
+    <!-- Scanner start -->
+    <string name="scan_title">الاسكانر</string>
+    <string name="scan_button">دوست «ابدأ» على الاسكانر</string>
+    <string name="scan_explain">دوس هنا في نفس اللحظة اللي بتدوس فيها «ابدأ» على الاسكانر. ده بيساعد المكتب يظبط الصور مع المسح.</string>
+    <string name="scan_done">بداية المسح اتسجلت الساعة %1$s</string>
+    <string name="scan_again">بدأت المسح من الأول؟ دوس عشان تسجلها تاني</string>
+    <string name="scan_again_title">تسجل بداية المسح تاني؟</string>
+    <string name="scan_again_text">اعمل كده بس لو وقفت المسح وبدأت واحد جديد.</string>
+
+    <!-- Taking photos -->
+    <string name="shoot_button">صوّر</string>
+    <string name="shoot_retake">عيد آخر صورة</string>
+    <string name="shoot_hint">حط الحامل، دوس، واخرج من الكادر. سيب الحامل ثابت لحد الصوت التاني.</string>
+    <string name="shoot_countdown">اخرج من الكادر</string>
+    <string name="shoot_working">بنصوّر. سيب الحامل ثابت.</string>
+    <string name="shoot_one_per_stop">صورة واحدة لكل وقفة. لو الصورة طلعت وحشة، استخدم «عيد» بدل ما تاخد صورة تانية.</string>
+    <string name="stops_title">الوقفات</string>
+    <string name="stops_empty">مفيش صور لسه</string>
+    <string name="stop_n">وقفة %1$d</string>
+    <string name="stop_room_hint">اسم الأوضة</string>
+    <string name="stop_room_add">اكتب اسم الأوضة</string>
+    <string name="stop_room_title">اسم الأوضة للوقفة %1$d</string>
+    <string name="stop_on_phone">على الموبايل</string>
+    <string name="stop_on_camera">على الكاميرا</string>
+    <string name="stop_delete_title">تحذف الوقفة دي؟</string>
+    <string name="stop_delete_text">الصورة هتفضل على الكاميرا، بس مش هتبقى جزء من الجولة.</string>
+    <string name="retake_title">تعيد آخر وقفة؟</string>
+    <string name="retake_text">بس لو الحامل متحركش من مكانه. الصورة الجديدة هتاخد مكان الأخيرة.</string>
+    <string name="retake_confirm">عيد</string>
+
+    <!-- Files -->
+    <string name="files_photos_title">الصور</string>
+    <string name="files_photos_none">مفيش صور اتاخدت لسه.</string>
+    <string name="files_photos_all">كل الصور (%1$d) على الموبايل.</string>
+    <string name="files_photos_some">%1$d من %2$d صورة على الموبايل. الباقي لسه على الكاميرا.</string>
+    <string name="files_pull">انقل الصور من الكاميرا</string>
+    <string name="files_pull_need_camera">اتصل بالكاميرا الأول، من خطوة التصوير.</string>
+    <string name="files_pulling">بننقل صورة %1$d من %2$d</string>
+    <string name="files_pull_keep_open">سيب التطبيق مفتوح وخليك جنب الكاميرا.</string>
+    <string name="files_pull_stop">وقّف النقل</string>
+    <string name="files_pull_failed">%1$d صورة متنقلتش. خليك قريب من الكاميرا وحاول تاني.</string>
+    <string name="files_scanner_title">ملفات الاسكانر</string>
+    <string name="files_scanner_text">لو الملفات اللي طلعت من الاسكانر موجودة على الموبايل ده، ضيفها هنا. لو لأ، المكتب بيضيفها بعدين.</string>
+    <string name="files_add">ضيف ملفات</string>
+    <string name="files_none">مفيش ملفات اسكانر مضافة.</string>
+    <string name="files_kind_title">الملف ده إيه؟</string>
+    <string name="files_sent_as">هيروح المكتب باسم %1$s</string>
+    <string name="files_unreadable">الموبايل مبقاش قادر يفتح الملف ده. احذفه وضيفه تاني.</string>
+    <string name="kind_trajectory">مسار الاسكانر</string>
+    <string name="kind_cloud">سحابة النقط</string>
+    <string name="kind_rig">مكان الكاميرا على الاسكانر (rig.json)</string>
+    <string name="kind_marks">علامات الوقفات بتاعة الاسكانر نفسه</string>
+    <string name="kind_other">حاجة تانية</string>
+
+    <!-- Send -->
+    <string name="send_title">الإرسال للمكتب</string>
+    <string name="send_explain">الإرسال بيستخدم باقة الموبايل أو واي فاي فيه إنترنت، مش واي فاي الكاميرا. تقدر تقفل الكاميرا. الإرسال بيكمل والشاشة مقفولة، وبيكمل لوحده لو النت قطع.</string>
+    <string name="send_total">%1$s هتتبعت</string>
+    <string name="send_nothing_left">مفيش حاجة فاضلة تتبعت.</string>
+    <string name="send_wifi_only">استنى الواي فاي، ومتستخدمش باقة الموبايل</string>
+    <string name="send_wifi_only_note">الصورة الواحدة حوالي 30 ميجا، وسحابة النقط ممكن تبقى كذا جيجا.</string>
+    <string name="send_button">ابعت للمكتب</string>
+    <string name="send_pause">إيقاف مؤقت</string>
+    <string name="send_need_signin">سجل الدخول للمكتب قبل الإرسال.</string>
+    <string name="send_photos_missing">%1$d صورة لسه على الكاميرا. انقلهم الأول من خطوة الملفات.</string>
+    <string name="send_no_photos">مفيش حاجة تتبعت لسه.</string>
+    <string name="send_no_scanner_title">تبعت من غير ملفات الاسكانر؟</string>
+    <string name="send_no_scanner_text">مسار الاسكانر مش موجود وسط الملفات. المكتب هيحتاج يضيفه قبل ما الجولة تتعمل.</string>
+    <string name="send_anyway">ابعت الصور دلوقتي</string>
+    <string name="send_state_waiting">مستنيين اتصال. هيبدأ لوحده.</string>
+    <string name="send_state_connecting">بندوّر على طريق للمكتب…</string>
+    <string name="send_state_sending">جاري الإرسال</string>
+    <string name="send_state_done">كل حاجة وصلت المكتب.</string>
+    <string name="send_state_failed">وقف</string>
+    <string name="send_file_sent">اتبعت</string>
+    <string name="err_office_unreachable">مفيش اتصال بالمكتب دلوقتي. هيحاول تاني لوحده.</string>
+    <string name="err_office_signin">تسجيل الدخول انتهى. سجل الدخول تاني والإرسال هيكمل من مكان ما وقف.</string>
+    <string name="err_office_not_allowed">الحساب ده مش مسموح له يبعت شغل. اسأل المكتب.</string>
+    <string name="err_office_different">المكتب عنده ملف مختلف بنفس الاسم: %1$s. اطلب من المكتب يحذفه، وبعدين ابعت تاني.</string>
+    <string name="err_office_checksum">في ملف وصل بايظ أكتر من مرة: %1$s. حاول تاني على نت أحسن.</string>
+    <string name="err_office_other">المكتب قال: %1$s</string>
+    <string name="err_file_unreadable">في ملف على الموبايل مقدرناش نقراه: %1$s</string>
+    <string name="notif_channel">الإرسال للمكتب</string>
+    <string name="notif_title">بنبعت %1$s</string>
+    <string name="notif_progress">%1$s من %2$s</string>
+    <string name="notif_waiting">مستنيين اتصال</string>
+
+    <!-- Settings -->
+    <string name="settings_language">اللغة</string>
+    <string name="lang_system">زي لغة الموبايل</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ar">العربية</string>
+    <string name="settings_countdown">عدد الثواني عشان تخرج من الكادر قبل الصورة</string>
+    <string name="settings_hdr">صور HDR</string>
+    <string name="settings_hdr_text">أحسن في الأوض اللي فيها شبابيك منورة قوي. بتشتغل بس لما الكاميرا بتدمج الصور لوحدها.</string>
+    <string name="settings_account">حساب المكتب</string>
+    <string name="settings_office_only">خاص بالمكتب</string>
+    <string name="settings_marks">ملف علامات الوقفات</string>
+    <string name="settings_marks_text">سيبه مقفول إلا لو المكتب طلبه.</string>
+    <string name="marks_off">مقفول</string>
+    <string name="marks_since_start">محسوب من بداية المسح</string>
+    <string name="marks_phone_clock">على ساعة الموبايل</string>
+    <string name="settings_camera_address">عنوان الكاميرا</string>
+    <string name="settings_clock_card">كارت فحص الساعة</string>
+    <string name="settings_version">الإصدار %1$s</string>
+    <string name="clockcard_text">امسك الشاشة دي قدام الكاميرا وخد لها صورة. المكتب بيقرا الوقت اللي في الصورة عشان يقارن الساعات.</string>
+</resources>

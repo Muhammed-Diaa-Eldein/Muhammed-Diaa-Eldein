@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The same colours as the web viewer. -->
+    <color name="ink">#0A1512</color>
+    <color name="bottle">#10221D</color>
+    <color name="leaf">#EEF3E6</color>
+    <color name="mantis">#A6DC5F</color>
+    <color name="amber">#F2B04A</color>
+</resources>

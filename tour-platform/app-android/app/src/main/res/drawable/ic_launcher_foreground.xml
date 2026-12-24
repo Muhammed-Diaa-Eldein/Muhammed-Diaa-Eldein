@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A 360 camera on a tripod inside a ring: a sphere, a horizon line, three legs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M54,30a16,16 0,1 0,0.01 0z"
+        android:strokeColor="#A6DC5F"
+        android:strokeWidth="3.5" />
+    <path
+        android:pathData="M38,46c5,4.5 27,4.5 32,0"
+        android:strokeColor="#A6DC5F"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.5" />
+    <path
+        android:pathData="M54,62L54,70M54,70L44,82M54,70L64,82M54,70L54,82"
+        android:strokeColor="#EEF3E6"
+        android:strokeLineCap="round"
+        android:strokeWidth="3" />
+    <path
+        android:fillColor="#F2B04A"
+        android:pathData="M54,41a5,5 0,1 0,0.01 0z" />
+</vector>
