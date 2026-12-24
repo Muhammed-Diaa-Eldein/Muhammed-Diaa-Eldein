@@ -1325,6 +1325,14 @@ function toggle(button, panel, on) {
 }
 
 $('insideBtn').addEventListener('click', () => setMode('inside'));
+// A trained Gaussian splat of the place, when the office has added one, opens on its own page.
+$('splatBtn').addEventListener('click', () => {
+  const page = new URL('../splat.html', import.meta.url);
+  page.searchParams.set('tour', new URL(tourUrl).pathname);
+  page.searchParams.set('back', location.pathname + location.search);
+  if (current) page.hash = encodeURIComponent(current.id);
+  location.href = page.href;
+});
 $('dollBtn').addEventListener('click', () => setMode('doll'));
 $('planBtn').addEventListener('click', () => setMode('plan'));
 $('playBtn').addEventListener('click', play);
@@ -1476,6 +1484,7 @@ async function boot(carried = {}) {
   view.yaw = (pano === first.pano && first.yaw != null) ? first.yaw : (pano.view ?? pano.heading);
   view.pitch = (pano === first.pano && first.pitch != null) ? first.pitch : 0;
 
+  $('splatBtn').hidden = tour.splat?.kind !== 'trained';      // a stand-in made from the model is not shown to visitors
   minimap = new MiniMap($('planCanvas'), tour, tourUrl, (id) => { stopPlaying(); goTo(byId.get(id)); });
   editor = new Editor($('editor'), {
     tour, notes, tourUrl, byId,

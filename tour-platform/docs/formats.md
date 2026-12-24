@@ -74,6 +74,12 @@ Each photo:
 | `depth` | `file`, `width`, `height`, `unit`. See below |
 | `thumb` | A small flat picture of the place, 480 x 300 |
 
+`splat` is there only when a Gaussian splat has been put into the tour folder
+(`python -m mantis_tour.splat import` or `from-model`): `{"info": "splat.json",
+"kind": "trained" | "stand-in"}`. The photo tour offers its "3D view" button only
+for a trained one. `splat.json` and the splat file are described in
+[gaussian-splatting.md](gaussian-splatting.md).
+
 ### model.png and model.jpg
 
 One solid 3D model of the whole scan. The viewer uses it for the dollhouse,

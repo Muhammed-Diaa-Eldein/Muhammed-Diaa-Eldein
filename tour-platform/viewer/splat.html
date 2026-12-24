@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mantis Tours, 3D view</title>
+<meta name="claude:search" content="A free-moving 3D view of a scanned apartment drawn as a Gaussian splat. Visitors walk anywhere or turn the whole place around from outside, and jump to the tour's photo positions.">
+<!-- Everything is served from this folder: the splat renderer (Spark) and the three.js build it needs are in vendor/. -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three-0.180/three.module.min.js",
+    "three/addons/postprocessing/Pass.js": "./vendor/three-0.180/Pass.js",
+    "@sparkjsdev/spark": "./vendor/spark.module.min.js"
+  }
+}
+</script>
+<style>
+/* Same colours, type and shapes as the tour viewer (src/style.css). Kept here so this page stands alone. */
+@font-face {
+  font-family: "Readex Pro";
+  src: url("vendor/readex-pro-latin-wght-normal.woff2") format("woff2");
+  font-weight: 160 700;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+2215;
+}
+@font-face {
+  font-family: "Readex Pro";
+  src: url("vendor/readex-pro-arabic-wght-normal.woff2") format("woff2");
+  font-weight: 160 700;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC;
+}
+
+:root {
+  --ink: #0a1512;
+  --bottle: #10221d;
+  --leaf: #eef3e6;
+  --leaf-dim: #b3c1b0;
+  --mantis: #a6dc5f;
+  --amber: #f2b04a;
+  --line: rgba(238, 243, 230, 0.14);
+  --glass: rgba(10, 21, 18, 0.66);
+  --blur: blur(18px) saturate(1.3);
+  --edge: max(16px, env(safe-area-inset-left));
+  --edge-r: max(16px, env(safe-area-inset-right));
+  --top: max(16px, env(safe-area-inset-top));
+  --bottom: max(16px, env(safe-area-inset-bottom));
+  --bar-h: 52px;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: "Readex Pro", "Segoe UI", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--mantis); outline-offset: 2px; }
+#view:focus-visible { outline: none; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 38%, #22382f 0%, #13231d 48%, #0a1512 100%);
+}
+#view {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+#view:active { cursor: grabbing; }
+.stage::before, .stage::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.stage::before { top: 0; height: 9rem; background: linear-gradient(rgba(6, 14, 12, 0.58), rgba(6, 14, 12, 0.22) 55%, rgba(6, 14, 12, 0)); }
+.stage::after { bottom: 0; height: 7rem; background: linear-gradient(rgba(6, 14, 12, 0), rgba(6, 14, 12, 0.34)); }
+
+#marks { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
+.where, .strip, .bar, .kind, .hint, .loading { z-index: 3; }
+.message { z-index: 6; }
+
+/* ---------------------------------------------------------- where you are */
+.where {
+  position: absolute;
+  top: var(--top);
+  left: var(--edge);
+  max-width: min(60vw, 30rem);
+  pointer-events: none;
+  text-shadow: 0 1px 12px rgba(6, 14, 12, 0.6);
+}
+.tour-title { margin: 0 0 1px; font-size: 0.87rem; opacity: 0.84; }
+.place {
+  margin: 0;
+  font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.25rem);
+  font-weight: 300;
+  line-height: 1.14;
+  letter-spacing: -0.012em;
+}
+
+/* what kind of model this is: said plainly, always in view */
+.kind {
+  position: absolute;
+  top: var(--top);
+  right: var(--edge-r);
+  max-width: min(42vw, 22rem);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.kind summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--amber);
+  border-radius: 14px;
+}
+.kind summary::-webkit-details-marker { display: none; }
+.kind summary::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.kind.trained summary { color: var(--mantis); }
+.kind p { margin: 0; padding: 0 13px 10px; }
+
+/* ------------------------------------------------------------ bottom bar */
+.bar {
+  position: absolute;
+  left: 50%;
+  bottom: var(--bottom);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--bar-h);
+  padding: 0 6px;
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: 0 10px 34px rgba(4, 10, 8, 0.35);
+}
+.cluster { display: flex; align-items: center; }
+.icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--leaf);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.icon svg { width: 21px; height: 21px; }
+.icon:hover { background: rgba(238, 243, 230, 0.1); }
+.icon[aria-pressed="true"] { color: var(--mantis); background: rgba(166, 220, 95, 0.13); }
+.views { display: flex; padding: 3px; background: rgba(238, 243, 230, 0.07); border-radius: 999px; }
+.views button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px 0 11px;
+  border-radius: 999px;
+  color: var(--leaf-dim);
+  white-space: nowrap;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+.views svg { width: 18px; height: 18px; flex: none; }
+.views button:hover { color: var(--leaf); }
+.views button[aria-pressed="true"] { background: var(--leaf); color: var(--bottle); font-weight: 500; }
+.back {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease;
+}
+.back svg { width: 19px; height: 19px; }
+.back:hover { background: rgba(238, 243, 230, 0.1); }
+
+/* ------------------------------------------------------------- the places */
+.strip { position: absolute; left: 0; right: 0; bottom: calc(var(--bottom) + var(--bar-h) + 12px); }
+.strip ul {
+  list-style: none;
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 6px var(--edge);
+  overflow-x: auto;
+  scrollbar-width: none;
+  justify-content: safe center;
+}
+.strip ul::-webkit-scrollbar { display: none; }
+.strip button {
+  position: relative;
+  display: block;
+  width: 148px;
+  height: 92px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bottle);
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+  transition: transform 0.18s ease;
+}
+.strip button:hover { transform: translateY(-3px); }
+.strip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.strip span {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 18px 9px 6px;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: linear-gradient(rgba(6, 14, 12, 0), rgba(6, 14, 12, 0.82));
+}
+.strip button[aria-current="true"] { outline: 2px solid var(--mantis); outline-offset: -2px; }
+
+/* a dot where each photo of the tour was taken */
+.mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  pointer-events: auto;
+  will-change: transform;
+}
+.mark::before {
+  content: "";
+  position: absolute;
+  inset: 13px;
+  border-radius: 50%;
+  background: rgba(238, 243, 230, 0.92);
+  box-shadow: 0 0 0 5px rgba(238, 243, 230, 0.22), 0 2px 10px rgba(4, 10, 8, 0.5);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+.mark:hover::before, .mark:focus-visible::before { transform: scale(1.25); background: var(--mantis); }
+.mark span {
+  position: absolute;
+  left: 50%;
+  bottom: 40px;
+  translate: -50% 0;
+  padding: 3px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: 0.87rem;
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--line);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+.mark:hover span, .mark:focus-visible span, .stage[data-view="orbit"] .mark span { opacity: 1; }
+
+.hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--bottom) + var(--bar-h) + 16px);
+  translate: -50% 0;
+  margin: 0;
+  padding: 7px 15px;
+  max-width: calc(100vw - 2 * var(--edge));
+  text-align: center;
+  font-size: 0.87rem;
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 1px solid var(--line);
+  transition: opacity 0.4s ease;
+}
+.hint.gone { opacity: 0; }
+.strip-open .hint { display: none; }
+
+/* --------------------------------------------------------------- loading */
+.loading {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(280px, 70vw);
+  text-align: center;
+}
+.loading p { margin: 0 0 12px; font-weight: 300; font-size: 1.15rem; }
+.loading div { height: 3px; border-radius: 3px; background: rgba(238, 243, 230, 0.16); overflow: hidden; }
+.loading i { display: block; height: 100%; width: 0; background: var(--mantis); transition: width 0.2s ease; }
+.loading small { display: block; margin-top: 9px; color: var(--leaf-dim); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+
+.message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  background: var(--ink);
+}
+.message h1 { margin: 0; font-weight: 300; font-size: 1.7rem; }
+.message p { margin: 0 auto; max-width: 34rem; color: var(--leaf-dim); }
+.message code { font-family: ui-monospace, Consolas, monospace; font-size: 0.86em; color: var(--leaf); }
+.message a { color: var(--mantis); }
+
+@media (max-width: 640px) {
+  .views span, .back span { display: none; }
+  .views button { padding: 0 11px; }
+  .back { padding: 0 10px; }
+  .where { max-width: 56vw; }
+  .kind { top: calc(var(--top) + 4.6rem); left: var(--edge); right: auto; max-width: calc(100vw - 2 * var(--edge)); }
+  .stage[data-view="orbit"] .mark span { opacity: 0; }
+  .stage[data-view="orbit"] .mark:hover span, .stage[data-view="orbit"] .mark:focus-visible span { opacity: 1; }
+  .hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: 0.01ms !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4.500" r="1.800"/><path d="M9.500 21l2-6.500-2.200-2.300 1-5 3.200 3.300 3 1.300M10.300 7.200L7 9v3.500M13.300 15.500L15.500 21"/></symbol>
+    <symbol id="i-orbit" viewBox="0 0 24 24"><path d="M12 3.200l8.300 4.400v8.800L12 20.800l-8.300-4.400V7.600z"/><path d="M3.700 7.600L12 12l8.300-4.400M12 12v8.800"/></symbol>
+    <symbol id="i-places" viewBox="0 0 24 24"><path d="M3.500 6.500h7v5h-7zM13.500 6.500h7v5h-7zM3.500 14.500h7v3h-7zM13.500 14.500h7v3h-7z"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  </defs>
+</svg>
+
+<div class="stage" id="stage" data-view="walk">
+  <canvas id="view" tabindex="0" aria-label="3D view. Drag to look around. Use the arrow keys or W A S D to move."></canvas>
+  <div id="marks"></div>
+
+  <header class="where">
+    <p class="tour-title" id="tourTitle"></p>
+    <p class="place" id="placeName" aria-live="polite"></p>
+  </header>
+
+  <details class="kind" id="kind" hidden>
+    <summary id="kindTitle"></summary>
+    <p id="kindText"></p>
+  </details>
+
+  <div class="strip" id="strip" hidden><ul id="stripList"></ul></div>
+  <p class="hint" id="hint" role="status" hidden></p>
+
+  <nav class="bar" id="bar" aria-label="3D view controls" hidden>
+    <div class="cluster">
+      <a class="back" id="backLink" href="./" title="Back to the photo tour"><svg><use href="#i-back"/></svg><span>Photo tour</span></a>
+    </div>
+    <div class="views" role="group" aria-label="How to move">
+      <button type="button" id="walkBtn" aria-pressed="true"><svg><use href="#i-walk"/></svg><span>Walk</span></button>
+      <button type="button" id="orbitBtn" aria-pressed="false"><svg><use href="#i-orbit"/></svg><span>From outside</span></button>
+    </div>
+    <div class="cluster">
+      <button type="button" class="icon" id="placesBtn" aria-pressed="false" aria-label="Places" title="Places"><svg><use href="#i-places"/></svg></button>
+      <button type="button" class="icon" id="fullBtn" aria-label="Full screen" title="Full screen"><svg><use href="#i-full"/></svg></button>
+    </div>
+  </nav>
+
+  <div class="loading" id="loading">
+    <p>Loading the 3D view</p>
+    <div><i id="loadBar"></i></div>
+    <small id="loadText"></small>
+  </div>
+
+  <div class="message" id="message" hidden>
+    <h1 id="messageTitle"></h1>
+    <p id="messageBody"></p>
+  </div>
+</div>
+
+<script type="module" src="src/splat.js"></script>
+</body>
+</html>

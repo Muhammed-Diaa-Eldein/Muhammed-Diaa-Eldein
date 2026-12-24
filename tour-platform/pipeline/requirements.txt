@@ -11,3 +11,6 @@ laspy>=2.5
 lazrs>=0.6
 # E57 point clouds (optional: only needed when a cloud arrives as .e57)
 pye57>=0.4
+# Gaussian splatting (mantis_tour.splat): reads the walk-through video with ffmpeg. Only needed on a
+# machine with no ffmpeg program of its own; this package carries one.
+imageio-ffmpeg>=0.5

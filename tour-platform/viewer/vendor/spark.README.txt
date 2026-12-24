@@ -1,0 +1,17 @@
+Files in this folder used only by the splat page (viewer/splat.html):
+
+  spark.module.min.js              @sparkjsdev/spark 2.4.0, dist/spark.module.min.js, unchanged
+  spark.LICENSE.txt                its licence (MIT)
+  three-0.180/three.module.min.js  three 0.180.0, build/three.module.min.js, unchanged
+  three-0.180/three.core.min.js    three 0.180.0, build/three.core.min.js, unchanged
+  three-0.180/Pass.js              three 0.180.0, examples/jsm/postprocessing/Pass.js, unchanged
+  three-0.180/LICENSE.txt          its licence (MIT)
+
+Both packages come from registry.npmjs.org. Spark needs three 0.180 or newer; the photo tour's
+three.module.min.js in this folder is r170, with which Spark does not start.
+
+sha256:
+a2f01f68dbcd5e060d55348f803e509fc789b97904e01b98763fcf0314351aaf  spark.module.min.js
+e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6  three-0.180/three.module.min.js
+61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de  three-0.180/three.core.min.js
+444b409c235ead986893c472e720da1b779a56985c7d10b279c7944b52bd61c5  three-0.180/Pass.js
