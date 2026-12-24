@@ -57,6 +57,8 @@ let current, layer;
 let mode = 'inside';                    // 'inside' | 'doll' | 'plan'
 let blend = 0;                          // 0 = standing in a photo, 1 = looking at the model from outside
 let moving = false;
+let passing = false;
+let incoming = null;        // the photo being walked to, so its sharp tiles are there on arrival
 let started = false;
 const meshesInFlight = [];              // photo meshes drawn while moving between two photos
 
@@ -119,6 +121,7 @@ function frame() {
   }
   placeCamera();
   if (layer && layer.group.visible) layer.update(camera, canvas.height);
+  if (incoming && incoming.group.visible) incoming.update(camera, canvas.height);
   if (checkMesh) checkMesh.visible = blend === 0 && !moving;
   for (const m of meshesInFlight) setLod(m, camera, canvas.height);
   if (model.visible) for (const m of house.children) if (!m.userData.model) setLod(m, camera, canvas.height);
@@ -138,7 +141,8 @@ function tween(ms, step, ease = true) {
     const t0 = performance.now();
     const tick = (now) => {
       const t = Math.min(1, (now - t0) / ms);
-      step(ease ? (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2) : t);
+      step(ease === 'in' ? t * t : ease === 'out' ? 1 - (1 - t) * (1 - t)
+        : ease ? (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2) : t);
       invalidate();
       if (t < 1) requestAnimationFrame(tick); else resolve(run === tweenRun);
     };
@@ -370,14 +374,16 @@ function arrive(pano, nextLayer) {
   layer.group.visible = blend === 0;
   layer.setOpacity(1);
   buildHotspots();
-  updateWhere();
+  if (!passing) updateWhere();          // a place we only walk through is not announced
   space.depth(pano).then(() => { if (current === pano) { dimHiddenSpots(); invalidate(); } });
   if (checking) showCheck(pano);
-  // have the neighbours ready, so the next step starts at once
-  const next = linksOf(pano);
-  for (const p of next) { preloadPreview(tourUrl, p); space.depth(p); }
-  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
-  idle(() => { if (current === pano) for (const p of next.slice(0, 3)) space.textures(p, !coarse); });
+  if (!passing) {
+    // have the neighbours ready, so the next step starts at once
+    const next = linksOf(pano);
+    for (const p of next) { preloadPreview(tourUrl, p); space.depth(p); }
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
+    idle(() => { if (current === pano) for (const p of next.slice(0, 3)) space.textures(p, !coarse); });
+  }
   invalidate();
 }
 
@@ -388,29 +394,32 @@ function newLayer(pano) {
   return next;
 }
 
-/** Walk to a neighbouring photo through real space: both photos are drawn as 3D shapes on the way. */
-async function walkTo(pano) {
-  if (moving || pano === current || mode !== 'inside') return;
-  moving = true;
-  setHover(null);
-  reticle.visible = false;
-  closeCard();
+/** One step to a neighbouring photo through real space: both photos are drawn as 3D shapes on the way. */
+/** The model painted from two photos, with its pictures already on the graphics card, so the first frame of a walk does not stall. */
+function walkPair(solid, a, b) {
+  const walk = space.walkMesh(solid, a, b);
+  walk.material.transparent = true;        // only so that it is drawn after the photos behind it
+  walk.renderOrder = 80000;
+  for (const u of Object.values(walk.material.uniforms)) if (u.value?.isTexture) renderer.initTexture(u.value);
+  return walk;
+}
+
+async function hop(pano, { ease = true, ms: wantMs = null, onStep = null, ready = null } = {}) {
   const from = current, fromLayer = layer;
-  const next = newLayer(pano);
-  const previewReady = next.loadPreview();
+  const next = ready?.layer ?? newLayer(pano);
+  const previewReady = ready ? null : next.loadPreview();
   const [dA, dB, fA, fB] = await Promise.all([
     space.depth(from), space.depth(pano), space.textures(from, !coarse), space.textures(pano, !coarse), previewReady]);
   const p0 = eye.clone(), p1 = new THREE.Vector3().fromArray(pano.position);
-  const ms = clamp(520 + p0.distanceTo(p1) * 130, 600, 1150);
+  const ms = wantMs ?? clamp(520 + p0.distanceTo(p1) * 130, 600, 1150);
+  incoming = next;
 
   const solid = space.modelReady;          // if it has not arrived yet, the walk does not wait for it
   if (solid && dA && dB && !reduceMotion) {
     // One real model of the place, painted from both photos. Behind it, for windows and anything
     // the scanner never reached, the two photos themselves cross-fade.
     fA.held = fB.held = true;
-    const walk = space.walkMesh(solid, { pano: from, depth: dA, faces: fA }, { pano, depth: dB, faces: fB });
-    walk.material.transparent = true;        // only so that it is drawn after the photos behind it
-    walk.renderOrder = 80000;
+    const walk = ready?.walk ?? walkPair(solid, { pano: from, depth: dA, faces: fA }, { pano, depth: dB, faces: fB });
     meshesInFlight.push(walk);
     scene.add(walk);
     next.group.visible = true;
@@ -422,10 +431,11 @@ async function walkTo(pano) {
       next.setOpacity(k);
       fromLayer.group.position.copy(eye);      // the photos behind the model stay infinitely far away
       next.group.position.copy(eye);
-    });
+      onStep?.(t);
+    }, ease);
     next.group.position.copy(p1);
     for (const m of meshesInFlight.splice(0)) { scene.remove(m); m.material.dispose(); }
-    fA.held = fB.held = false;
+    if (!ready) fA.held = fB.held = false;      // a longer walk lets go of its pictures at the end
   } else if (dA && dB && !reduceMotion) {
     fA.held = fB.held = true;
     // Five layers, all cut from the two photos' 3D shapes:
@@ -464,42 +474,157 @@ async function walkTo(pano) {
     await tween(ms, (t) => {
       eye.lerpVectors(p0, p1, t);
       a.material.uniforms.opacity.value = 1 - smooth(0.1, 0.8, t);
-    });
+      onStep?.(t);
+    }, ease);
     for (const m of meshesInFlight.splice(0)) { scene.remove(m); m.material.dispose(); }
     fA.held = fB.held = false;
   } else {
     next.group.visible = true;
     next.setOpacity(0);
-    await tween(reduceMotion ? 0 : 420, (t) => { eye.lerpVectors(p0, p1, t); next.setOpacity(t); });
+    await tween(reduceMotion ? 0 : 420, (t) => { eye.lerpVectors(p0, p1, t); next.setOpacity(t); onStep?.(t); });
   }
+  incoming = null;
   arrive(pano, next);
-  moving = false;
 }
 
-const veil = document.createElement('div');
-veil.className = 'veil';
-stage.append(veil);
-
-/** Go to a photo that is not next door: a short dip through dark, no flight. */
-async function jumpTo(pano, { face = true } = {}) {
-  if (moving || pano === current) return;
+function beginMove() {
   moving = true;
   setHover(null);
   reticle.visible = false;
   closeCard();
+}
+
+/** Walk to the photo next door. */
+async function walkTo(pano) {
+  if (moving || pano === current || mode !== 'inside') return;
+  beginMove();
+  await hop(pano);
+  moving = false;
+}
+
+/** The walkable way to a photo that is not next door, if it is short enough to be worth walking. */
+function routeTo(target, maxHops = 4, maxLength = 15) {
+  const far = (p, q) => Math.hypot(p.position[0] - q.position[0], p.position[1] - q.position[1], p.position[2] - q.position[2]);
+  const length = new Map([[current, 0]]), hops = new Map([[current, 0]]), before = new Map();
+  const open = [current];
+  while (open.length) {
+    open.sort((p, q) => length.get(p) - length.get(q));
+    const p = open.shift();
+    if (p === target) break;
+    if (hops.get(p) >= maxHops) continue;
+    for (const q of linksOf(p)) {
+      const d = length.get(p) + far(p, q);
+      if (d >= (length.get(q) ?? Infinity) || d > maxLength) continue;
+      length.set(q, d); hops.set(q, hops.get(p) + 1); before.set(q, p);
+      if (!open.includes(q)) open.push(q);
+    }
+  }
+  if (!before.has(target)) return null;
+  const path = [];
+  for (let p = target; p !== current; p = before.get(p)) path.unshift(p);
+  return path;
+}
+
+/** Walk through several photos in one unbroken movement. */
+async function walkAlong(path, { face = true } = {}) {
+  if (moving || mode !== 'inside') return;
+  beginMove();
+  // have every photo on the way ready first, so the walk never waits in the middle;
+  // on a slow connection that takes too long, and melting across is the better answer
+  const chain = [current, ...path];
+  const layers = path.map((p) => newLayer(p));
+  const loaded = Promise.all([
+    Promise.all(chain.map((p) => space.depth(p))),
+    Promise.all(chain.map((p) => space.textures(p, !coarse))),
+    ...layers.map((l) => l.loadPreview()),
+  ]);
+  const got = await Promise.race([loaded, new Promise((r) => setTimeout(r, 900, null))]);
+  const solid = space.modelReady;
+  if (!got || !solid || got[0].some((d) => !d)) {
+    for (const l of layers) l.dispose();
+    moving = false;
+    return jumpTo(path[path.length - 1], { face });
+  }
+  const [depths, faces] = got;
+  for (const f of faces) f.held = true;                 // none of them may be dropped half way
+  const walks = path.map((p, i) => walkPair(solid,
+    { pano: chain[i], depth: depths[i], faces: faces[i] }, { pano: p, depth: depths[i + 1], faces: faces[i + 1] }));
+  const stops = [current, ...path].map((p) => new THREE.Vector3().fromArray(p.position));
+  const lengths = path.map((_, i) => stops[i].distanceTo(stops[i + 1]));
+  const total = lengths.reduce((a, b) => a + b, 0) || 1;
+  const target = path[path.length - 1];
+  const y0 = view.yaw, dy = face ? ((((target.view ?? target.heading) - y0 + 540) % 360) - 180) : 0;
+  const p0 = view.pitch;
+  // the whole walk takes between one and two seconds; speeding up and slowing down take twice
+  // as long per metre as the steady part, so the speed never jumps between steps
+  const whole = clamp(900 + total * 110, 1100, 2100);
+  const weight = lengths.map((d, i) => d * (i === 0 || i === path.length - 1 ? 2 : 1));
+  const weights = weight.reduce((a, b) => a + b, 0) || 1;
+  let done = 0;
+  for (let i = 0; i < path.length; i++) {
+    const first = i === 0, last = i === path.length - 1;
+    passing = !last;
+    const start = done / total, share = lengths[i] / total;
+    await hop(path[i], {
+      ease: first && last ? true : first ? 'in' : last ? 'out' : false,
+      ms: whole * weight[i] / weights,
+      ready: { layer: layers[i], walk: walks[i] },
+      onStep: (t) => {
+        const k = smooth(0, 1, start + share * t);
+        view.yaw = y0 + dy * k;
+        if (face) view.pitch = p0 * (1 - k);
+      },
+    });
+    done += lengths[i];
+  }
+  for (const f of faces) f.held = false;
+  moving = false;
+}
+
+// A still copy of the view, laid over the stage: it lets one place melt into another that is too
+// far to walk to.
+const still = document.createElement('canvas');
+still.className = 'still';
+stage.append(still);
+let stillTimer = 0;
+function freeze() {
+  clearTimeout(stillTimer);
+  frame();                                             // draw now, so there is a picture to copy
+  still.width = canvas.width;
+  still.height = canvas.height;
+  still.getContext('2d').drawImage(canvas, 0, 0);
+  still.classList.remove('melt');
+  still.classList.add('on');
+}
+function melt() {
+  void still.offsetWidth;                              // so the fade starts from fully shown
+  still.classList.add('melt');
+  stillTimer = setTimeout(() => still.classList.remove('on', 'melt'), 560);
+}
+
+/** Go to a photo that is too far to walk to: the view melts into the new place. */
+async function jumpTo(pano, { face = true } = {}) {
+  if (moving || pano === current) return;
+  beginMove();
   const next = newLayer(pano);
-  veil.classList.add('on');
-  await Promise.all([next.loadPreview(), new Promise((r) => setTimeout(r, reduceMotion ? 0 : 190))]);
+  await next.loadPreview();
+  if (!reduceMotion) freeze();
   if (face) { view.yaw = pano.view ?? pano.heading; view.pitch = 0; }
   arrive(pano, next);
-  veil.classList.remove('on');
+  if (!reduceMotion) { frame(); melt(); }
   moving = false;
+}
+
+/** Go to a photo that is not next door: walk if the way is short, otherwise melt across. */
+function travelTo(pano, options) {
+  const path = mode === 'inside' && !reduceMotion && space.modelReady ? routeTo(pano) : null;
+  return path ? walkAlong(path, options) : jumpTo(pano, options);
 }
 
 function goTo(pano, options) {
   if (!pano || pano === current) return Promise.resolve();
   if (mode !== 'inside') return enter(pano);
-  return current.links.includes(pano.id) ? walkTo(pano) : jumpTo(pano, options);
+  return current.links.includes(pano.id) ? walkTo(pano) : travelTo(pano, options);
 }
 
 /** The neighbour that best matches "go over there". */
@@ -1150,7 +1275,7 @@ async function play() {
       const y0 = view.yaw, dy = ((want - y0 + 540) % 360) - 180;
       await tween(700, (t) => { view.yaw = y0 + dy * t; });
       await walkTo(next);
-    } else await jumpTo(next);
+    } else await travelTo(next);
   }
 }
 
@@ -1368,8 +1493,10 @@ async function boot(carried = {}) {
   if (!tour.panos.some((p) => p.depth)) { $('dollBtn').hidden = $('planBtn').hidden = $('measureBtn').hidden = true; }
   $('modeSwitch').hidden = !canSwitchMode;
   $('asVisitor').addEventListener('click', () => setOwner(false));
-  $('asOwner').addEventListener('click', () => setOwner(true));
+  // editor.allow() is true at once for a tour opened as plain files; on the Mantis server it asks for a sign-in
+  $('asOwner').addEventListener('click', async () => { if (await editor.allow()) setOwner(true); });
 
+  if (owner && !(await editor.allow())) { owner = false; refresh(); }
   if (owner) setOwner(true);
   else if (linked) start();
   else showIntro();
