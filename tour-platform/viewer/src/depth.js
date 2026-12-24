@@ -344,8 +344,10 @@ export async function loadModel(tourUrl, info) {
 // the other. From photo A's own spot at mix 0 it looks exactly like photo A; at 1, like photo B.
 const WALK_VERTEX = /* glsl */`
   varying vec3 vWorld;
+  varying vec2 vUv;
   void main() {
     vWorld = position;
+    vUv = uv;
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }
 `;
@@ -376,7 +378,9 @@ const WALK_FRAGMENT = /* glsl */`
   uniform float opacity;
   uniform bool onlySeen;       // draw only what photo A sees, and nothing else
   uniform float lodScale;
+  uniform sampler2D own;       // the model's own wrapped picture, made from every photo
   varying vec3 vWorld;
+  varying vec2 vUv;
   ${PHOTO_FN('a')}
   ${PHOTO_FN('b')}
 
@@ -407,7 +411,14 @@ const WALK_FRAGMENT = /* glsl */`
       vec3 cB = photob(dB, log2(max(1.0, lodScale * eyeDist / rB)));
       // a photo that cannot see this surface keeps a sliver of weight, so nothing ever pops
       float wA = (1.0 - mixT) * max(sA, 0.03), wB = mixT * max(sB, 0.03);
-      gl_FragColor = vec4((cA * wA + cB * wB) / max(wA + wB, 1e-5), opacity);
+      vec3 both = (cA * wA + cB * wB) / max(wA + wB, 1e-5);
+      // A surface neither photo sees (the side of a shelf, the wall behind a lamp) would be
+      // painted with whatever stands in front of it. The model's own picture, made from all the
+      // photos, is the honest colour there. It only shows part of the way: at both ends of the
+      // walk the picture is the photo itself.
+      float sure = (1.0 - mixT) * sA + mixT * sB;
+      float part = (1.0 - smoothstep(0.08, 0.4, sure)) * smoothstep(0.0, 0.12, mixT) * (1.0 - smoothstep(0.88, 1.0, mixT));
+      gl_FragColor = vec4(mix(both, texture2D(own, vUv).rgb, part), opacity);
     }
     #include <colorspace_fragment>
   }
@@ -451,6 +462,7 @@ export class Space {
       headA: { value: THREE.MathUtils.degToRad(a.pano.heading) },
       headB: { value: THREE.MathUtils.degToRad(b.pano.heading) },
       mixT: { value: 0 }, opacity: { value: 1 }, onlySeen: { value: false }, lodScale: { value: 1 },
+      own: { value: model.texture },
     };
     ['F', 'R', 'B', 'L', 'U', 'D'].forEach((name, i) => {
       uniforms[`a${name}`] = { value: a.faces.textures[i] };
