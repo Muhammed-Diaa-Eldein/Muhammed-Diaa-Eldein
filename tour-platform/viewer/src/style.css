@@ -77,7 +77,10 @@ body::before {
   height: 9.5rem;
   background: linear-gradient(rgba(8, 23, 18, 0.62), rgba(8, 23, 18, 0.28) 55%, rgba(8, 23, 18, 0));
   pointer-events: none;
+  z-index: 1;                      /* above the picture, below everything else */
 }
+.where, .tools, .plan, .hint, #labels { z-index: 2; }
+.message { z-index: 3; }
 
 .where {
   position: fixed;

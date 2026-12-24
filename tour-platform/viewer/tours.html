@@ -38,7 +38,8 @@
     if (!response.ok) throw new Error(String(response.status));
     const tours = await response.json();
     if (!tours.length) throw new Error('empty');
-    const byClient = Map.groupBy(tours, (t) => t.client);
+    const byClient = new Map();
+    for (const t of tours) byClient.set(t.client, [...(byClient.get(t.client) || []), t]);
     for (const [client, items] of byClient) {
       const h = document.createElement('h2');
       h.textContent = client;

@@ -249,7 +249,7 @@ function updateWhere() {
   for (const b of $('roomList').querySelectorAll('button')) {
     b.setAttribute('aria-current', String(b.dataset.id === current.id));
   }
-  history.replaceState(null, '', `#${current.id}`);
+  try { history.replaceState(null, '', `#${current.id}`); } catch { /* some embedded frames do not allow it */ }
 }
 
 async function showPano(pano, ms) {
@@ -585,6 +585,10 @@ $('planToggle').addEventListener('click', () => {
 });
 
 window.addEventListener('resize', invalidate);
+window.addEventListener('hashchange', () => {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (byId?.has(id) && id !== current?.id) visit(id);
+});
 
 // ------------------------------------------------------------------- start
 
