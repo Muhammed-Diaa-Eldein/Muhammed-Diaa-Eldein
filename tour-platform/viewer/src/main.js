@@ -1191,7 +1191,13 @@ function click(event) {
 }
 
 function zoom(factor) {
-  if (mode === 'inside') view.fov = clamp(view.fov * factor, 28, 95);
+  if (mode === 'inside') {
+    // a photo with more detail than the screen can show may be zoomed further, up to the point
+    // where its own pixels would start to show
+    const top = current?.tiles?.levels?.at(-1)?.faceSize ?? 1024;
+    const closest = clamp(deg(2 * Math.atan(canvas.height / (top * 1.6))), 12, 28);
+    view.fov = clamp(view.fov * factor, closest, 95);
+  }
   else {
     orbit.dist = clamp(orbit.dist * factor, 4, 90);
     if (mode === 'doll') clampOrbit();

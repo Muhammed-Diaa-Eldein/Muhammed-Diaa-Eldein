@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sign in · Mantis Tours</title>
+<link rel="icon" href="/app/favicon.svg">
+<link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+<div class="center">
+  <form class="signin" id="form" novalidate>
+    <p class="by"><img src="/app/favicon.svg" alt="">Mantis Tours</p>
+    <h1>Sign in</h1>
+    <label class="field"><span>Email</span>
+      <input type="email" id="email" name="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" required></label>
+    <label class="field"><span>Password</span>
+      <input type="password" id="password" name="password" autocomplete="current-password" required></label>
+    <button type="submit" class="btn big" id="go">Sign in</button>
+    <p class="problem" id="problem" role="alert" hidden></p>
+  </form>
+</div>
+<script type="module" src="/app/signin.js"></script>
+</body>
+</html>

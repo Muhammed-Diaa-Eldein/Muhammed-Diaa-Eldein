@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Owners · Mantis Tours</title>
+<link rel="icon" href="/app/favicon.svg">
+<link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+<main class="narrow">
+  <h1>Owner access</h1>
+  <p class="sub">Give an apartment's owner their own sign-in. With it they can pin notes, name the rooms, keep measurements and choose where their tour opens. Visitors never need to sign in.</p>
+
+  <form class="card" id="form" novalidate>
+    <label class="field"><span>Tour</span>
+      <select id="tour" required></select></label>
+    <div class="row">
+      <label class="field"><span>Owner's email</span>
+        <input type="email" id="email" autocomplete="off" inputmode="email" autocapitalize="none" spellcheck="false" required placeholder="owner@example.com"></label>
+      <label class="field"><span>Owner's name (optional)</span>
+        <input type="text" id="name" autocomplete="off" maxlength="120"></label>
+    </div>
+    <button type="submit" class="btn" id="give">Give access</button>
+    <p class="problem" id="problem" role="alert" hidden></p>
+  </form>
+
+  <section class="card" id="handout" hidden aria-live="polite">
+    <h2 id="handoutTitle">Send this to the owner</h2>
+    <p class="meta" id="handoutNote"></p>
+    <div class="handout" id="handoutRows"></div>
+    <div class="actions go">
+      <button type="button" class="btn" id="copyAll">Copy it all as a message</button>
+    </div>
+  </section>
+
+  <h2>Owners</h2>
+  <ul class="people" id="people"></ul>
+  <p class="meta" id="nobody" hidden>No owner has a sign-in yet.</p>
+</main>
+<script type="module" src="/app/owners.js"></script>
+</body>
+</html>

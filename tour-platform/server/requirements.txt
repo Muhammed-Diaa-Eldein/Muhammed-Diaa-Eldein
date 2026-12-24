@@ -1,0 +1,5 @@
+# The office server. The pipeline has its own list in ../pipeline/requirements.txt.
+fastapi>=0.115
+uvicorn>=0.30
+# tests only
+pytest>=8

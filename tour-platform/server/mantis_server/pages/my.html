@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Your tours · Mantis Tours</title>
+<link rel="icon" href="/app/favicon.svg">
+<link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+<main>
+  <h1>Your tours</h1>
+  <p class="sub">Open a tour as your visitors see it, or open the owner tools to add notes, name the rooms and choose where it starts.</p>
+  <ul class="tours" id="tours"></ul>
+  <div class="empty" id="none" hidden><p>No tour is ready yet. You will find it here as soon as it is.</p></div>
+
+  <h2>Your password</h2>
+  <form class="card" id="form" novalidate>
+    <div class="row">
+      <label class="field"><span>Current password</span>
+        <input type="password" id="current" autocomplete="current-password" required></label>
+      <label class="field"><span>New password</span>
+        <input type="password" id="new" autocomplete="new-password" minlength="8" required>
+        <small>At least 8 characters.</small></label>
+    </div>
+    <button type="submit" class="btn-quiet" id="change">Change the password</button>
+    <p class="problem" id="problem" role="alert" hidden></p>
+    <p class="good" id="good" role="status" hidden></p>
+  </form>
+</main>
+<script type="module" src="/app/my.js"></script>
+</body>
+</html>

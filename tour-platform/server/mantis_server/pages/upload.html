@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Upload · Mantis Tours</title>
+<link rel="icon" href="/app/favicon.svg">
+<link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+<main class="narrow">
+  <h1>Upload a scan</h1>
+  <p class="sub">Send what came back from the apartment to the office computer. If the connection drops, the upload carries on from where it stopped.</p>
+
+  <section class="card" id="where" aria-labelledby="whereTitle">
+    <h2 class="step" id="whereTitle"><b>1</b>Which apartment is it?</h2>
+    <div class="row">
+      <label class="field"><span>Client</span>
+        <input type="text" id="client" list="clients" maxlength="80" autocomplete="off" placeholder="Palm Hills"></label>
+      <label class="field"><span>Apartment</span>
+        <input type="text" id="apartment" list="apartments" maxlength="80" autocomplete="off" placeholder="Building 4, flat 12"></label>
+    </div>
+    <label class="field"><span>Name shown to visitors (optional)</span>
+      <input type="text" id="title" maxlength="200" autocomplete="off" placeholder="Three bedrooms with a garden view">
+      <small>Leave it empty to use the apartment name.</small></label>
+    <datalist id="clients"></datalist>
+    <datalist id="apartments"></datalist>
+  </section>
+
+  <section class="card" aria-labelledby="filesTitle">
+    <h2 class="step" id="filesTitle"><b>2</b>Choose the files</h2>
+    <div class="drop" id="drop">
+      <div class="actions">
+        <button type="button" class="btn" id="pickFolder">Choose a folder</button>
+        <button type="button" class="btn-quiet" id="pickFiles">Choose files</button>
+      </div>
+      <p id="dropHint">Choose the folder that came back from the field, or pick the files one by one.</p>
+    </div>
+    <input type="file" id="folderInput" webkitdirectory multiple hidden>
+    <input type="file" id="filesInput" multiple hidden>
+    <ul class="needs" id="needs" aria-label="What a tour needs">
+      <li id="needPath">Scan path (trajectory.txt)</li>
+      <li id="needPhotos">360 photos</li>
+      <li id="needCloud">Point cloud (optional)</li>
+    </ul>
+    <ul class="files" id="files"></ul>
+  </section>
+
+  <section class="card" aria-labelledby="goTitle">
+    <h2 class="step" id="goTitle"><b>3</b>Send them</h2>
+    <label class="check"><input type="checkbox" id="thenBuild" checked>Build the tour when the upload is done</label>
+    <div class="total" id="total" hidden>
+      <p class="meta" id="totalText"></p>
+      <progress id="totalBar" max="1" value="0"></progress>
+    </div>
+    <p class="problem" id="problem" role="alert" hidden></p>
+    <p class="good" id="good" role="status" hidden></p>
+    <div class="actions go">
+      <button type="button" class="btn big" id="start" disabled>Start the upload</button>
+      <button type="button" class="btn-quiet" id="pause" hidden>Pause</button>
+      <a class="btn-quiet" id="toJobs" href="/staff/" hidden>Go to jobs</a>
+    </div>
+  </section>
+</main>
+<script type="module" src="/app/upload.js"></script>
+</body>
+</html>

@@ -49,9 +49,20 @@ export class Editor {
         el('h2', { text: 'Owner tools' }),
         el('p', { text: 'What you set here is what visitors see.' })),
       this.tabs, this.body, this.foot);
+    host.notes.onStatus(() => this.renderFoot());     // only a tour on the Mantis server reports saving
   }
 
   open() { this.render(); }
+
+  /**
+   * Whether the owner tools may open. A tour opened as plain files lets anyone try them in their
+   * own browser. A tour on the Mantis server asks for the owner's sign-in first.
+   */
+  async allow() {
+    const { remote } = this.host.notes;
+    if (!remote || remote.canEdit) return true;
+    return signIn(this.host.notes);
+  }
 
   changed() {
     if (!this.typing) this.render(); else this.renderFoot();
@@ -295,6 +306,7 @@ export class Editor {
   renderFoot() {
     const { host } = this;
     const { notes } = host;
+    if (notes.remote) { this.renderServerFoot(); return; }
     const file = el('input', { type: 'file', accept: 'application/json,.json', hidden: true });
     file.addEventListener('change', async () => {
       const picked = file.files[0];
@@ -346,3 +358,112 @@ export class Editor {
     });
   }
 }
+
+// ---------------------------------------------------------------------------
+// On the Mantis server. Nothing below runs when the tour is opened as plain files.
+
+Editor.prototype.renderServerFoot = function renderServerFoot() {
+  const { host } = this;
+  const { notes } = host;
+  const r = notes.remote;
+  const text = {
+    saved: notes.draft ? 'Saved. Visitors see it now.' : 'Changes are saved as you make them.',
+    saving: 'Saving…',
+    offline: 'Not saved yet. The server cannot be reached, trying again…',
+    conflict: 'This tour was changed in another tab or by someone else, so your last changes are not saved.',
+    signedout: 'You have been signed out, so your last changes are not saved yet.',
+    refused: `Not saved. ${r.message}`,
+  }[r.state];
+  const actions = el('div', { class: 'ed-actions' });
+  if (r.state === 'conflict') {
+    actions.append(
+      el('button', {
+        type: 'button', class: 'ed-primary', text: 'Show the newest version',
+        onclick: () => { this.selected = null; notes.takeTheirs(); host.toast('This is the newest version.'); },
+      }),
+      el('button', { type: 'button', class: 'ed-quiet danger', text: 'Save mine over it', onclick: () => notes.keepMine() }));
+  } else if (r.state === 'signedout') {
+    actions.append(el('button', { type: 'button', class: 'ed-primary', text: 'Sign in', onclick: () => signIn(notes) }));
+  } else {
+    if (!host.embedded) {
+      actions.append(el('button', { type: 'button', class: 'ed-quiet', text: 'Download a copy', onclick: () => notes.download() }));
+    }
+    actions.append(el('button', {
+      type: 'button', class: 'ed-quiet', text: 'Sign out', title: r.user ? `Signed in as ${r.user}` : null,
+      onclick: async () => { await notes.signOut(); location.reload(); },
+    }));
+  }
+  this.foot.replaceChildren(el('p', { class: `ed-status live ${r.state}`, role: 'status', text }), actions);
+};
+
+const SERVER_STYLE = `
+.ed-signin { width: min(92vw, 23.500rem); padding: 24px 24px 22px; border: 1px solid var(--line); border-radius: 16px;
+  background: #0d1a16; color: var(--leaf); box-shadow: 0 24px 70px rgba(4, 10, 8, 0.6); }
+.ed-signin::backdrop { background: rgba(6, 14, 12, 0.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.ed-signin h2 { margin: 0 0 6px; font-size: 1.4rem; font-weight: 300; letter-spacing: -0.012em; line-height: 1.15; }
+.ed-signin > form > p { margin: 0 0 18px; color: var(--leaf-dim); font-size: 0.93rem; }
+.ed-signin .ed-field input { min-height: 42px; }
+.ed-signin p.ed-problem { margin: 2px 0 14px; color: #f0a08c; }
+.ed-signin .ed-actions { margin-top: 6px; }
+.ed-signin .ed-primary, .ed-signin .ed-quiet { height: 40px; padding: 0 18px; }
+.ed-status.live { display: block; }
+.ed-status.conflict, .ed-status.signedout, .ed-status.refused, .ed-status.offline { color: var(--amber); }
+`;
+
+let signInOpen = null;
+
+/** Ask for the owner's email and password. Answers true once they may change this tour. */
+function signIn(notes) {
+  if (signInOpen) return signInOpen;
+  if (!document.getElementById('ed-server-style')) {
+    document.head.append(el('style', { id: 'ed-server-style', text: SERVER_STYLE }));
+  }
+  const { remote } = notes;
+  const email = el('input', { type: 'email', name: 'email', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
+  const password = el('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
+  const problem = el('p', { class: 'ed-problem', role: 'alert', hidden: true });
+  const go = el('button', { type: 'submit', class: 'ed-primary', text: 'Sign in' });
+  const dialog = el('dialog', { class: 'ed-signin', 'aria-labelledby': 'ed-signin-title' });
+  const form = el('form', { method: 'dialog', novalidate: true },
+    el('h2', { id: 'ed-signin-title', text: 'Sign in to change this tour' }),
+    el('p', { text: remote.user
+      ? `You are signed in as ${remote.user}, and that account cannot change this tour. Sign in as its owner.`
+      : 'The owner tools are for the owner of this apartment. Visitors do not need to sign in.' }),
+    el('label', { class: 'ed-field' }, el('span', { text: 'Email' }), email),
+    el('label', { class: 'ed-field' }, el('span', { text: 'Password' }), password),
+    problem,
+    el('div', { class: 'ed-actions' }, go,
+      el('button', { type: 'button', class: 'ed-quiet', text: 'Not now', onclick: () => dialog.close() })));
+  dialog.append(form);
+
+  signInOpen = new Promise((resolve) => {
+    let allowed = false;
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!email.value.trim() || !password.value) {
+        problem.textContent = 'Type your email and your password.';
+        problem.hidden = false;
+        return;
+      }
+      go.disabled = true;
+      go.textContent = 'Signing in…';
+      const wrong = await notes.signIn(email.value.trim(), password.value);
+      go.disabled = false;
+      go.textContent = 'Sign in';
+      if (wrong) {
+        problem.textContent = wrong;
+        problem.hidden = false;
+        password.select();
+        return;
+      }
+      allowed = true;
+      dialog.close();
+    });
+    dialog.addEventListener('close', () => { dialog.remove(); signInOpen = null; resolve(allowed); });
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  email.focus();
+  return signInOpen;
+}
+
