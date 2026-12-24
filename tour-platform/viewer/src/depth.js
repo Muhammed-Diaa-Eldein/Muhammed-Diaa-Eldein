@@ -547,5 +547,6 @@ export class Space {
 export function setLod(mesh, camera, viewportHeight) {
   const pixel = THREE.MathUtils.degToRad(camera.fov) / viewportHeight;
   const texel = (Math.PI / 2) / mesh.userData.faceSize;
-  mesh.material.uniforms.lodScale.value = pixel / texel;
+  // `soften` above 1 asks for a softer picture: a walk uses it mid-step, the way a film blurs motion
+  mesh.material.uniforms.lodScale.value = (pixel / texel) * (mesh.userData.soften ?? 1);
 }

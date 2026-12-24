@@ -428,6 +428,9 @@ async function hop(pano, { ease = true, ms: wantMs = null, onStep = null, ready 
       eye.lerpVectors(p0, p1, t);
       const k = smooth(0.08, 0.92, t);
       walk.material.uniforms.mixT.value = k;
+      // sharp at both ends, a little soft in the middle, where the eye is moving fastest and the
+      // two photos disagree most about thin things like shelves and lamp stands
+      walk.userData.soften = 1 + 1.2 * Math.sin(Math.PI * t) ** 2;
       next.setOpacity(k);
       fromLayer.group.position.copy(eye);      // the photos behind the model stay infinitely far away
       next.group.position.copy(eye);
