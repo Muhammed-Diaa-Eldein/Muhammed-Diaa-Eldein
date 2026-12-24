@@ -157,7 +157,7 @@ def test_tiles_put_each_direction_on_the_right_face(tmp_path):
     img[..., 0] = (xs * 255)[None, :]
     img[..., 1] = (ys * 255)[:, None]
     Image.fromarray(img).save(tmp_path / "p.png")
-    info = make_tiles(tmp_path / "p.png", tmp_path / "tiles", levels=[256])
+    info = make_tiles(tmp_path / "p.png", tmp_path / "tiles", levels=[256], fmt="jpg")
     assert info["levels"] == [{"faceSize": 256, "tiles": 1}]
 
     def centre(face):

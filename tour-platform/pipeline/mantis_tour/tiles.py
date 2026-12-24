@@ -18,7 +18,8 @@ from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None      # 120MP photos are expected here
 
-TILE = 1024
+TILE = 512          # the size of one tile; small enough that a phone only fetches what is on screen
+WHOLE_FACE = 1024   # up to this size a face is one picture (the viewer also paints the 3D model with it)
 PREVIEW = 512
 FACES = ["f", "r", "b", "l", "u", "d"]
 
@@ -50,7 +51,7 @@ def direction_to_equirect(x, y, z, width: int, height: int):
 
 
 def _sample(src: np.ndarray, px: np.ndarray, py: np.ndarray) -> np.ndarray:
-    """Bilinear lookup, wrapping left/right and clamping top/bottom."""
+    """Bilinear lookup, wrapping left/right and clamping top/bottom. `src` stays 8-bit to save memory."""
     h, w = src.shape[:2]
     x0 = np.floor(px).astype(np.int64)
     y0 = np.floor(py).astype(np.int64)
@@ -84,9 +85,27 @@ def choose_levels(width: int) -> list[int]:
     return levels
 
 
-def make_tiles(photo: str | Path, out_dir: str | Path, *, quality: int = 88,
-               levels: list[int] | None = None) -> dict:
-    """Write the tile pyramid for one photo. Returns what the viewer needs to know."""
+def tiles_per_side(face_size: int) -> int:
+    return 1 if face_size <= WHOLE_FACE else face_size // TILE
+
+
+def _save(image: Image.Image, path: Path, fmt: str, quality: int) -> None:
+    if fmt == "webp":
+        image.save(path, "WEBP", quality=quality, method=4)
+    else:
+        image.save(path, "JPEG", quality=quality, optimize=True, progressive=True)
+
+
+def make_tiles(photo: str | Path, out_dir: str | Path, *, quality: int | None = None,
+               levels: list[int] | None = None, fmt: str = "webp") -> dict:
+    """Write the tile pyramid for one photo. Returns what the viewer needs to know.
+
+    `fmt` is "webp" (about a third smaller for the same look) or "jpg".
+    """
+    if fmt not in ("webp", "jpg"):
+        raise ValueError(f"tile format {fmt!r}: use webp or jpg")
+    if quality is None:
+        quality = 84 if fmt == "webp" else 88
     out_dir = Path(out_dir)
     with Image.open(photo) as im:
         full = im.convert("RGB")
@@ -100,27 +119,25 @@ def make_tiles(photo: str | Path, out_dir: str | Path, *, quality: int = 88,
         # shrink first so each output pixel averages the source instead of skipping it
         target_w = min(width, face_size * 4)
         img = full if target_w == width else full.resize((target_w, target_w // 2), Image.LANCZOS)
-        return np.asarray(img, dtype=np.float32)
+        return np.asarray(img, dtype=np.uint8)
 
     (out_dir / "preview").mkdir(parents=True, exist_ok=True)
     src = source_for(PREVIEW)
     for face in FACES:
-        _render(src, face, PREVIEW, 0, 0, PREVIEW).save(
-            out_dir / "preview" / f"{face}.jpg", quality=80, optimize=True)
+        _save(_render(src, face, PREVIEW, 0, 0, PREVIEW), out_dir / "preview" / f"{face}.{fmt}", fmt, quality - 6)
 
     level_info = []
     for face_size in levels:
         src = source_for(face_size)
-        n = max(1, face_size // TILE)
+        n = tiles_per_side(face_size)
         size = face_size // n
         folder = out_dir / f"l{face_size}"
         folder.mkdir(exist_ok=True)
         for face in FACES:
             for row in range(n):
                 for col in range(n):
-                    _render(src, face, face_size, col * size, row * size, size).save(
-                        folder / f"{face}_{row}_{col}.jpg", quality=quality, optimize=True)
+                    _save(_render(src, face, face_size, col * size, row * size, size),
+                          folder / f"{face}_{row}_{col}.{fmt}", fmt, quality)
         level_info.append({"faceSize": face_size, "tiles": n})
-
-    return {"preview": PREVIEW, "levels": level_info, "format": "jpg",
+    return {"preview": PREVIEW, "levels": level_info, "format": fmt,
             "sourceWidth": width, "sourceHeight": full.size[1]}

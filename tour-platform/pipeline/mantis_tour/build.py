@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -50,6 +52,11 @@ def _find(job: Path, names: list[str]) -> Path | None:
     return None
 
 
+def _cut_tiles(job: tuple) -> tuple[int, dict]:
+    index, photo, folder, fmt = job
+    return index, make_tiles(photo, folder, fmt=fmt)
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "pano"
 
@@ -57,7 +64,8 @@ def _slug(text: str) -> str:
 def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset: float | None = None,
           min_stop: float = 6.0, link_distance: float = 7.0, viewer_points: int = 0,
           skip_tiles: bool = False, model: bool = True, model_triangles: int = 300_000,
-          texture_size: int = 4096, log=print) -> dict:
+          texture_size: int = 4096, tile_format: str = "webp", tile_workers: int | None = None,
+          log=print) -> dict:
     job, out = Path(job), Path(out)
     started = time.time()
     meta = {}
@@ -169,7 +177,7 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
 
     # 5. tiles and the tour file
     labels = meta.get("labels", {})
-    panos, used_ids = [], set()
+    panos, used_ids, tile_jobs = [], set(), []
     for i, p in enumerate(placed):
         label = labels.get(p.name) or labels.get(p.path.stem) or f"Stop {i + 1}"
         pid = f"{i + 1:02d}-{_slug(label)}"
@@ -198,14 +206,20 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
             entry["depth"] = write_depth_png(folder / "depth.png", depth)
             entry["view"] = round(open_view(depth, headings[i]), 1)
         if not skip_tiles:
-            log(f"  cutting tiles for {p.name}")
-            entry["tiles"] = make_tiles(p.path, folder)
+            tile_jobs.append((len(panos), str(p.path), str(folder), tile_format))
             with Image.open(p.path) as im:
                 if depth is not None:
                     entry["view"] = round(open_view(depth, headings[i], im), 1)
                 perspective_view(im, headings[i], entry["view"]).save(folder / "thumb.jpg", quality=82)
             entry["thumb"] = "thumb.jpg"
         panos.append(entry)
+    if tile_jobs:
+        # a full-size photo takes about 40 s and 2 GB of memory to cut, so a few run side by side
+        workers = max(1, min(tile_workers or (os.cpu_count() or 2) // 2, len(tile_jobs)))
+        log(f"  cutting tiles for {len(tile_jobs)} photos, {workers} at a time")
+        with ProcessPoolExecutor(workers) as pool:
+            for index, info in pool.map(_cut_tiles, tile_jobs):
+                panos[index]["tiles"] = info
     for i, entry in enumerate(panos):
         entry["links"] = [panos[j]["id"] for j in links[i]]
 
@@ -256,6 +270,8 @@ def main(argv=None) -> int:
     ap.add_argument("--viewer-points", type=int, default=0,
                     help="also write cloud.bin, a thinned copy of the cloud with at most this many points")
     ap.add_argument("--skip-tiles", action="store_true", help="positions only, do not cut photo tiles")
+    ap.add_argument("--tile-format", choices=["webp", "jpg"], default="webp",
+                    help="picture format of the photo tiles (webp is about a third smaller)")
     ap.add_argument("--no-model", action="store_true", help="do not build the surface model (faster)")
     ap.add_argument("--model-triangles", type=int, default=300_000, help="size of the surface model")
     ap.add_argument("--texture-size", type=int, default=4096, help="width of the picture wrapped on the model")
@@ -264,7 +280,8 @@ def main(argv=None) -> int:
         build(args.job, args.out, match=args.match, clock_offset=args.clock_offset,
               min_stop=args.min_stop, link_distance=args.link_distance,
               viewer_points=args.viewer_points, skip_tiles=args.skip_tiles,
-              model=not args.no_model, model_triangles=args.model_triangles, texture_size=args.texture_size)
+              model=not args.no_model, model_triangles=args.model_triangles, texture_size=args.texture_size,
+              tile_format=args.tile_format)
     except (BuildError, ValueError) as err:
         print(f"\nCould not build the tour:\n{err}", file=sys.stderr)
         return 1

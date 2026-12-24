@@ -481,7 +481,8 @@ export class Space {
     let entry = this.faces.get(key);
     if (!entry) {
       const base = `${this.tourUrl}panos/${pano.id}/`;
-      const urls = FACES.map((f) => (level === 'preview' ? `${base}preview/${f}.jpg` : `${base}l1024/${f}_0_0.jpg`));
+      const ext = pano.tiles.format || 'jpg';
+      const urls = FACES.map((f) => (level === 'preview' ? `${base}preview/${f}.${ext}` : `${base}l1024/${f}_0_0.${ext}`));
       entry = { textures: null, size: level === 'preview' ? pano.tiles.preview : 1024, sharp: level !== 'preview' };
       entry.promise = Promise.all(urls.map(loadFace)).then((t) => { entry.textures = t; return entry; });
       this.faces.set(key, entry);

@@ -41,8 +41,8 @@ tour.json
 floorplan.png
 floor.png
 annotations.json
-panos/<photo id>/preview/<face>.jpg
-panos/<photo id>/l<size>/<face>_<row>_<column>.jpg
+panos/<photo id>/preview/<face>.webp
+panos/<photo id>/l<size>/<face>_<row>_<column>.webp
 panos/<photo id>/depth.png
 panos/<photo id>/thumb.jpg
 ```
@@ -144,11 +144,21 @@ this file over an existing one.
 ### Picture tiles
 
 Each photo is re-projected onto the six faces of a cube (`f` front, `r` right,
-`b` back, `l` left, `u` up, `d` down) at several sizes. Each face is cut into
-tiles of at most 1024 pixels. The viewer first shows the small `preview`
-faces, then loads only the sharp tiles that are on screen.
+`b` back, `l` left, `u` up, `d` down) at several sizes. The 1024 size is one
+picture per face; larger sizes are cut into tiles of 512 pixels.
 
-A 120MP photo (15520 pixels wide) gets face sizes 1024, 2048 and 4096.
+The viewer shows the small `preview` faces at once, then one 1024 picture for
+each face on screen, then only the 512 tiles that are on screen at the size
+the screen can show. Zooming in fetches the next size for that part of the
+view only. New tiles fade in over the blurrier ones.
+
+Tiles are WebP by default (`"format": "webp"` in `tiles`); `--tile-format jpg`
+writes JPEG instead. The file ending follows the format.
+
+A 120MP photo (15520 pixels wide) gets face sizes 1024, 2048 and 4096: 492
+files, about 1.5 MB as WebP or 5 MB as JPEG for a plain interior, more for a
+detailed one. Cutting one such photo takes about 40 seconds and 2 GB of
+memory; the build cuts several photos side by side.
 
 ## Links between photos
 
