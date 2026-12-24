@@ -32,7 +32,8 @@ def _newest(folder: Path) -> float:
     return max((p.stat().st_mtime for p in folder.rglob("*") if p.is_file()), default=0.0)
 
 
-def build_all(jobs_root: str | Path, tours_root: str | Path, *, force: bool = False, log=print) -> list[dict]:
+def build_all(jobs_root: str | Path, tours_root: str | Path, *, force: bool = False, log=print,
+              **build_options) -> list[dict]:
     jobs_root, tours_root = Path(jobs_root), Path(tours_root)
     jobs = find_jobs(jobs_root)
     if not jobs:
@@ -51,7 +52,7 @@ def build_all(jobs_root: str | Path, tours_root: str | Path, *, force: bool = Fa
         try:
             meta_path = job / "job.json"
             meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
-            tour = build(job, out, log=lambda line: log("    " + str(line).replace("\n", "\n    ")))
+            tour = build(job, out, **build_options, log=lambda line: log("    " + str(line).replace("\n", "\n    ")))
             if "title" not in meta or "client" not in meta:      # fall back to the folder names
                 tour["title"] = meta.get("title", rel.parts[1])
                 tour["client"] = meta.get("client", rel.parts[0])

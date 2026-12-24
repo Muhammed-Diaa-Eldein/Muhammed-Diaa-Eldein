@@ -9,7 +9,7 @@ counter-clockwise from the +X axis when seen from above.
 |---|---|---|
 | `trajectory.txt` | Yes | One pose per line: `time x y z qx qy qz qw`. Spaces, tabs or commas. Lines starting with `#` are skipped. |
 | `photos/` | Yes | Stitched 360 photos (JPG or PNG), twice as wide as they are high. |
-| `cloud.ply` | No | Point cloud, PLY (text or binary), with optional `red green blue`. `cloud.xyz` text also works. |
+| `cloud.ply` | No | Point cloud, PLY (text or binary), with optional `red green blue`. `cloud.las`, `cloud.laz` and `cloud.xyz` text also work. |
 | `marks.txt` | No | One scanner-clock time per line, one per photo stop. |
 | `rig.json` | No | See below. |
 | `job.json` | No | `title`, `client`, and `labels` (a room name per photo file). |
@@ -51,7 +51,7 @@ panos/<photo id>/thumb.jpg
 
 | Field | Meaning |
 |---|---|
-| `format`, `version` | Always `mantis-tour`, `2` |
+| `format`, `version` | Always `mantis-tour`, `3` |
 | `title`, `client` | Shown in the viewer and the tours list |
 | `floorZ`, `ceilingZ` | Heights of floor and ceiling found in the cloud |
 | `start` | Id of the photo the tour opens on |
@@ -74,11 +74,39 @@ Each photo:
 | `depth` | `file`, `width`, `height`, `unit`. See below |
 | `thumb` | A small flat picture of the place, 480 x 300 |
 
+### model.png and model.jpg
+
+One solid 3D model of the whole scan. The viewer uses it for the dollhouse,
+the floor plan, and for moving between photos. `tour.json` describes it under
+`model`: `vertices`, `triangles`, `bounds`, `width`, `height`, `textureSize`.
+
+How it is made: the points become a surface (Poisson reconstruction), each
+piece of surface is turned to face the place it was scanned from, parts the
+scanner never saw are cut away (gaps up to half a metre that face up, like
+the top of a wardrobe, are closed), and scanner noise is ironed out of flat
+walls. Then every spot of the surface takes its colour from the photos that
+see it most directly, and from the scan's own colours where no photo does.
+
+- `model.jpg` is the picture wrapped around the model.
+- `model.png` is not a picture to look at. It carries the numbers, three
+  bytes per pixel, row after row: first the corners (x, y, z, each a 16-bit
+  step between the two `bounds`, low byte first: two pixels per corner),
+  then where each corner sits in `model.jpg` (u, v as 16-bit, then two unused
+  bytes: two pixels per corner), then the triangles (three pixels each, one
+  corner number per pixel, low byte first).
+- The front of every triangle faces into the room. Seen from outside, walls
+  near the viewer are therefore not drawn, which opens the dollhouse up.
+
+Building it needs `open3d`, `scipy` and `xatlas`. Without them, or with
+`--no-model`, the tour still builds and the viewer falls back to a simpler
+dollhouse made from each photo's own depth.
+
 ### depth.png
 
 For every direction of a photo, how far away the nearest scanned surface is.
-It is what lets the viewer move through space between photos, build the
-dollhouse, put notes on real surfaces and measure.
+It is read off the model (and off the raw points where the model has a gap).
+It is what lets the viewer put notes on real surfaces, measure, and know which
+surfaces each photo really sees when it paints the model during a walk.
 
 - Same layout as the photo itself (equirectangular), 1024 x 512.
 - Distance in millimetres as a 16-bit number: red holds the high byte, green

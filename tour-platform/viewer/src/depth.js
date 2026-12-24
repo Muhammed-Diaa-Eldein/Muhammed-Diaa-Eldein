@@ -90,6 +90,18 @@ export class DepthMap {
     return this.distance(_p1.divideScalar(d)) >= d - slack - d * 0.03;
   }
 
+  /** The whole distance picture as a texture: used to tell what this photo can and cannot see. */
+  fullTexture() {
+    if (this._full) return this._full;
+    const t = new THREE.DataTexture(this.data, this.width, this.height, THREE.RedFormat, THREE.FloatType);
+    t.minFilter = t.magFilter = THREE.NearestFilter;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.needsUpdate = true;
+    this._full = t;
+    return t;
+  }
+
   texture() {
     if (this._texture) return this._texture;
     const w = this.width >> 1, h = this.height >> 1;         // half size is plenty for the mesh
@@ -270,6 +282,137 @@ function loadFace(url) {
   });
 }
 
+// ------------------------------------------------------------- the model
+
+async function pixelsOf(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url} ${res.status}`);
+  const blob = await res.blob();
+  let source;
+  try {
+    source = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  } catch {
+    source = await createImageBitmap(blob);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.drawImage(source, 0, 0);
+  return g.getImageData(0, 0, canvas.width, canvas.height).data;
+}
+
+/**
+ * The surface model of the whole scan. Its numbers travel inside a PNG, three bytes per pixel:
+ * the corners (x, y, z as 16-bit steps between the bounds), then where each corner sits in the
+ * wrapped picture (u, v as 16-bit), then the triangles (three corner numbers each).
+ */
+export async function loadModel(tourUrl, info) {
+  const px = await pixelsOf(tourUrl + info.file);
+  const byte = (i) => px[Math.floor(i / 3) * 4 + (i % 3)];
+  const word = (i) => byte(i) | (byte(i + 1) << 8);
+  const n = info.vertices, m = info.triangles;
+  const [lo, hi] = info.bounds;
+  const position = new Float32Array(n * 3);
+  for (let i = 0; i < n * 3; i++) position[i] = lo[i % 3] + (word(i * 2) / 65535) * (hi[i % 3] - lo[i % 3]);
+  const uv = new Float32Array(n * 2);
+  let at = n * 6;
+  for (let i = 0; i < n; i++) {
+    uv[i * 2] = word(at + i * 6) / 65535;
+    uv[i * 2 + 1] = word(at + i * 6 + 2) / 65535;
+  }
+  at = n * 12;
+  const index = new Uint32Array(m * 3);
+  for (let i = 0; i < m * 3; i++) index[i] = byte(at + i * 3) | (byte(at + i * 3 + 1) << 8) | (byte(at + i * 3 + 2) << 16);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setIndex(new THREE.BufferAttribute(index, 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  const texture = await new Promise((resolve, reject) => loader.load(tourUrl + info.texture, resolve, undefined, reject));
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.flipY = false;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.anisotropy = 8;
+  return { geometry, texture };
+}
+
+// The model, painted from where two photos were taken. Each surface takes its colour from the
+// photo that really sees it; where both do, the two are mixed as the visitor moves from one to
+// the other. From photo A's own spot at mix 0 it looks exactly like photo A; at 1, like photo B.
+const WALK_VERTEX = /* glsl */`
+  varying vec3 vWorld;
+  void main() {
+    vWorld = position;
+    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const PHOTO_FN = (tag) => /* glsl */`
+  vec3 photo${tag}(vec3 d, float lod) {
+    vec3 a = abs(d);
+    vec2 ab;
+    if (a.x >= a.y && a.x >= a.z) {
+      if (d.x > 0.0) { ab = vec2(-d.y, -d.z) / a.x; return textureLod(${tag}F, vec2(0.5 + 0.5 * ab.x, 0.5 - 0.5 * ab.y), lod).rgb; }
+      ab = vec2(d.y, -d.z) / a.x; return textureLod(${tag}B, vec2(0.5 + 0.5 * ab.x, 0.5 - 0.5 * ab.y), lod).rgb;
+    }
+    if (a.y > a.x && a.y >= a.z) {
+      if (d.y > 0.0) { ab = vec2(d.x, -d.z) / a.y; return textureLod(${tag}L, vec2(0.5 + 0.5 * ab.x, 0.5 - 0.5 * ab.y), lod).rgb; }
+      ab = vec2(-d.x, -d.z) / a.y; return textureLod(${tag}R, vec2(0.5 + 0.5 * ab.x, 0.5 - 0.5 * ab.y), lod).rgb;
+    }
+    if (d.z > 0.0) { ab = vec2(-d.y, d.x) / a.z; return textureLod(${tag}U, vec2(0.5 + 0.5 * ab.x, 0.5 - 0.5 * ab.y), lod).rgb; }
+    ab = vec2(-d.y, -d.x) / a.z; return textureLod(${tag}D, vec2(0.5 + 0.5 * ab.x, 0.5 - 0.5 * ab.y), lod).rgb;
+  }
+`;
+
+const WALK_FRAGMENT = /* glsl */`
+  uniform sampler2D aF, aR, aB, aL, aU, aD, bF, bR, bB, bL, bU, bD;
+  uniform sampler2D depthA, depthB;
+  uniform vec3 posA, posB;
+  uniform float headA, headB;
+  uniform float mixT;          // 0 = photo A, 1 = photo B
+  uniform float opacity;
+  uniform bool onlySeen;       // draw only what photo A sees, and nothing else
+  uniform float lodScale;
+  varying vec3 vWorld;
+  ${PHOTO_FN('a')}
+  ${PHOTO_FN('b')}
+
+  // the direction of a point in a photo's own frame, and how well that photo sees the point
+  vec3 toPhoto(vec3 world, vec3 pos, float heading) {
+    vec3 d = world - pos;
+    float c = cos(heading), s = sin(heading);
+    return vec3(c * d.x + s * d.y, -s * d.x + c * d.y, d.z);
+  }
+  float seen(sampler2D depth, vec3 d, float range) {
+    float theta = atan(d.y, d.x);
+    float phi = asin(clamp(d.z / range, -1.0, 1.0));
+    float there = texture2D(depth, vec2(0.5 - theta / 6.28318530718, 0.5 - phi / 3.14159265359)).r;
+    if (there <= 0.0) return 0.0;
+    return 1.0 - smoothstep(0.06 + 0.03 * range, 0.2 + 0.06 * range, range - there);
+  }
+
+  void main() {
+    vec3 dA = toPhoto(vWorld, posA, headA), dB = toPhoto(vWorld, posB, headB);
+    float rA = max(length(dA), 0.05), rB = max(length(dB), 0.05);
+    float eyeDist = distance(vWorld, cameraPosition);
+    float sA = seen(depthA, dA, rA);
+    vec3 cA = photoa(dA, log2(max(1.0, lodScale * eyeDist / rA)));
+    if (onlySeen) {
+      gl_FragColor = vec4(cA, opacity * sA);
+    } else {
+      float sB = seen(depthB, dB, rB);
+      vec3 cB = photob(dB, log2(max(1.0, lodScale * eyeDist / rB)));
+      // a photo that cannot see this surface keeps a sliver of weight, so nothing ever pops
+      float wA = (1.0 - mixT) * max(sA, 0.03), wB = mixT * max(sB, 0.03);
+      gl_FragColor = vec4((cA * wA + cB * wB) / max(wA + wB, 1e-5), opacity);
+    }
+    #include <colorspace_fragment>
+  }
+`;
+
 /** Everything needed to draw photos in 3D, loaded once per photo and kept for reuse. */
 export class Space {
   constructor(tourUrl, renderer) {
@@ -279,6 +422,44 @@ export class Space {
     this.ready = new Map();         // pano id -> DepthMap, once loaded
     this.faces = new Map();         // "id/level" -> { promise, textures, size, used }
     this.maxSharp = 5;
+    this.modelReady = null;         // { geometry, texture } once loaded
+  }
+
+  /** The surface model of the scan, if this tour has one. */
+  model(info) {
+    if (!info) return Promise.resolve(null);
+    if (!this._model) {
+      this._model = loadModel(this.tourUrl, info).then((m) => { this.modelReady = m; return m; })
+        .catch((err) => { console.warn('The model could not be loaded:', err); return null; });
+    }
+    return this._model;
+  }
+
+  /** The model with its own wrapped picture: the dollhouse and the floor plan. */
+  houseMesh(model) {
+    const mesh = new THREE.Mesh(model.geometry, new THREE.MeshBasicMaterial({ map: model.texture }));
+    mesh.userData.model = true;
+    return mesh;
+  }
+
+  /** The model painted from photo `a`, turning into photo `b` as `mixT` goes from 0 to 1. */
+  walkMesh(model, a, b) {
+    const uniforms = {
+      depthA: { value: a.depth.fullTexture() }, depthB: { value: b.depth.fullTexture() },
+      posA: { value: new THREE.Vector3().fromArray(a.pano.position) },
+      posB: { value: new THREE.Vector3().fromArray(b.pano.position) },
+      headA: { value: THREE.MathUtils.degToRad(a.pano.heading) },
+      headB: { value: THREE.MathUtils.degToRad(b.pano.heading) },
+      mixT: { value: 0 }, opacity: { value: 1 }, onlySeen: { value: false }, lodScale: { value: 1 },
+    };
+    ['F', 'R', 'B', 'L', 'U', 'D'].forEach((name, i) => {
+      uniforms[`a${name}`] = { value: a.faces.textures[i] };
+      uniforms[`b${name}`] = { value: b.faces.textures[i] };
+    });
+    const material = new THREE.ShaderMaterial({ uniforms, vertexShader: WALK_VERTEX, fragmentShader: WALK_FRAGMENT });
+    const mesh = new THREE.Mesh(model.geometry, material);
+    mesh.userData.faceSize = Math.min(a.faces.size, b.faces.size);
+    return mesh;
   }
 
   depth(pano) {

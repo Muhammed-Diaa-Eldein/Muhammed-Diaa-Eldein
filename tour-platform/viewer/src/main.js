@@ -44,7 +44,8 @@ camera.up.set(0, 0, 1);
 
 const hotspots = new THREE.Group();     // rings on the floor, inside view
 const markers = new THREE.Group();      // one disc per place, dollhouse and floor plan
-const lines = new THREE.Group();        // measurements
+const lines = new THREE.Group();        // measurements, shown only while the measuring tool is open
+lines.visible = false;
 const house = new THREE.Group();        // every photo as a mesh: the dollhouse
 const model = new THREE.Group();        // the dollhouse and the floor colour under it
 model.add(house);
@@ -120,7 +121,7 @@ function frame() {
   if (layer && layer.group.visible) layer.update(camera, canvas.height);
   if (checkMesh) checkMesh.visible = blend === 0 && !moving;
   for (const m of meshesInFlight) setLod(m, camera, canvas.height);
-  if (model.visible) for (const m of house.children) setLod(m, camera, canvas.height);
+  if (model.visible) for (const m of house.children) if (!m.userData.model) setLod(m, camera, canvas.height);
   renderer.render(scene, camera);
   placeLabels();
   placePins();
@@ -402,7 +403,30 @@ async function walkTo(pano) {
   const p0 = eye.clone(), p1 = new THREE.Vector3().fromArray(pano.position);
   const ms = clamp(520 + p0.distanceTo(p1) * 130, 600, 1150);
 
-  if (dA && dB && !reduceMotion) {
+  const solid = space.modelReady;          // if it has not arrived yet, the walk does not wait for it
+  if (solid && dA && dB && !reduceMotion) {
+    // One real model of the place, painted from both photos. Behind it, for windows and anything
+    // the scanner never reached, the two photos themselves cross-fade.
+    fA.held = fB.held = true;
+    const walk = space.walkMesh(solid, { pano: from, depth: dA, faces: fA }, { pano, depth: dB, faces: fB });
+    walk.material.transparent = true;        // only so that it is drawn after the photos behind it
+    walk.renderOrder = 80000;
+    meshesInFlight.push(walk);
+    scene.add(walk);
+    next.group.visible = true;
+    next.setOpacity(0);
+    await tween(ms, (t) => {
+      eye.lerpVectors(p0, p1, t);
+      const k = smooth(0.08, 0.92, t);
+      walk.material.uniforms.mixT.value = k;
+      next.setOpacity(k);
+      fromLayer.group.position.copy(eye);      // the photos behind the model stay infinitely far away
+      next.group.position.copy(eye);
+    });
+    next.group.position.copy(p1);
+    for (const m of meshesInFlight.splice(0)) { scene.remove(m); m.material.dispose(); }
+    fA.held = fB.held = false;
+  } else if (dA && dB && !reduceMotion) {
     fA.held = fB.held = true;
     // Five layers, all cut from the two photos' 3D shapes:
     //   the place we are going to, pushed back, as a backdrop with no holes;
@@ -509,8 +533,17 @@ let planWalls = null;
 
 function buildHouse() {
   if (houseBuilt) return houseBuilt;
-  const list = tour.panos.filter((p) => p.depth);
+  const list = tour.model ? [] : tour.panos.filter((p) => p.depth);
   let done = 0;
+  if (tour.model) {
+    if (mode !== 'inside') hint('Loading the model');
+    space.model(tour.model).then((solid) => {
+      if (!solid) return;
+      house.add(space.houseMesh(solid));
+      if (mode !== 'inside') hint('');
+      invalidate();
+    });
+  }
   houseBuilt = Promise.all(list.map(async (pano) => {
     const [depth, faces] = await Promise.all([space.depth(pano), space.textures(pano, false)]);
     if (!depth) return;
@@ -558,6 +591,26 @@ function buildHouse() {
   return houseBuilt;
 }
 
+/** The model painted with the photo the visitor stands in: makes leaving and entering a photo seamless. */
+async function photoOnModel(pano) {
+  const solid = tour.model ? await space.model(tour.model) : null;
+  const [depth, faces] = await Promise.all([space.depth(pano), space.textures(pano, !coarse)]);
+  if (!solid || !depth) return null;
+  const part = { pano, depth, faces };
+  const mesh = space.walkMesh(solid, part, part);
+  Object.assign(mesh.material, { transparent: true, depthWrite: false, polygonOffset: true,
+    polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  mesh.material.uniforms.onlySeen.value = true;
+  mesh.renderOrder = 80001;
+  meshesInFlight.push(mesh);
+  scene.add(mesh);
+  return mesh;
+}
+
+function dropFlight() {
+  for (const m of meshesInFlight.splice(0)) { scene.remove(m); m.material.dispose(); }
+}
+
 /** Keep the orbiting camera above the ceiling, so the model is always seen open from the top. */
 function clampOrbit() {
   const lift = (ceiling() + 0.5 - orbit.target.z) / orbit.dist;
@@ -583,7 +636,8 @@ function orbitFor(which) {
   const target = new THREE.Vector3((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, tour.floorZ + 0.4);
   if (which === 'plan') {
     const fov = 20;
-    const half = Math.max(box.h / 2, box.w / 2 / aspect) * 1.16;
+    const half = Math.max(box.h / 2, box.w / 2 / aspect) * 1.26;
+    target.y -= half * 0.1;                  // sit a little high on the screen, clear of the bar
     return { target, az: -90, polar: 0.6, fov, dist: half / Math.tan(rad(fov / 2)) };
   }
   const fov = 45;
@@ -639,10 +693,15 @@ async function setMode(next) {
     // fly out backwards from where the visitor is looking
     if (next === 'doll') to.az = view.yaw + 180 + 25;
     Object.assign(orbit, to);
+    const over = reduceMotion ? null : await photoOnModel(current);
     model.visible = true;
     layer.group.visible = false;
     hotspots.visible = false;
-    await tween(1250, (t) => { blend = t; });
+    await tween(1250, (t) => {
+      blend = t;
+      if (over) over.material.uniforms.opacity.value = 1 - smooth(0.05, 0.55, t);
+    });
+    dropFlight();
   } else {
     const from = { ...orbit, target: orbit.target.clone() };
     if (next === 'doll') to.az = from.az === -90 ? -60 : from.az;
@@ -688,7 +747,13 @@ async function enter(pano) {
   mode = 'inside';
   syncViewButtons();
   updateWhere();
-  await tween(1150, (t) => { blend = 1 - t; });
+  const over = reduceMotion ? null : await photoOnModel(pano);
+  if (over) over.material.uniforms.opacity.value = 0;
+  await tween(1150, (t) => {
+    blend = 1 - t;
+    if (over) over.material.uniforms.opacity.value = smooth(0.45, 0.95, t);
+  });
+  dropFlight();
   blend = 0;
   model.visible = false;
   layer.group.visible = true;
@@ -833,7 +898,7 @@ function measureClick(event) {
   if (measure.rubber) { eraseMeasure(measure.rubber); measure.rubber = null; }
   if (editing()) {
     notes.addMeasure(a.toArray().map((v) => +v.toFixed(3)), b.toArray().map((v) => +v.toFixed(3)), current.id);
-    hint('Kept. Visitors will see this measurement.', 3200);
+    hint('Kept. Visitors see it when they open the measuring tool.', 3200);
   } else {
     drawMeasure(a, b);
     hint(`${a.distanceTo(b).toFixed(2)} m. ${TAP} to measure again.`);
@@ -855,6 +920,9 @@ function setTool(next) {
   if (measure.rubber) { eraseMeasure(measure.rubber); measure.rubber = null; }
   if (next !== 'measure' && !editing()) for (const item of drawn.filter((d) => !d.id)) eraseMeasure(item);
   $('measureBtn').setAttribute('aria-pressed', String(next === 'measure'));
+  // measurements show only while the measuring tool is open
+  lines.visible = next === 'measure';
+  overlay.classList.toggle('measuring', next === 'measure');
   canvas.classList.toggle('aiming', !!next);
   if (next === 'measure') hint(`${TAP} the first point.`);
   else if (next === 'note') hint(`${TAP} the surface where the note belongs.`);
@@ -1191,7 +1259,7 @@ function start() {
   $('intro').hidden = true;
   stage.classList.remove('waiting');
   hotspots.visible = mode === 'inside';
-  lines.visible = true;
+  lines.visible = tool === 'measure';
   updateWhere();
   canvas.focus({ preventScroll: true });
   if (!editing()) hint(coarse ? 'Drag to look around. Tap the floor to walk.' : 'Drag to look around. Click the floor to walk.', 5200);
@@ -1211,7 +1279,7 @@ function refresh(what = 'all') {
     buildHotspots();
     if (mode !== 'inside') buildMarkers();
     buildRoomLabels();
-    for (const m of house.children) m.visible = shown(m.userData.pano);
+    for (const m of house.children) if (!m.userData.model) m.visible = shown(m.userData.pano);
     minimap?.setPlaces(places());
   }
   if (what === 'all' || what === 'notes') buildPins();
@@ -1265,6 +1333,7 @@ async function boot(carried = {}) {
   if (carried.owner && canSwitchMode) owner = true;
   hot?.snapshot?.(() => ({ draft: notes.draft ? notes.data : null, owner }));
   space = new Space(tourUrl, renderer);
+  if (tour.model) setTimeout(() => space.model(tour.model), 800);      // fetched early, so the first walk can use it
   document.title = `${notes.title(tour)} · Mantis Tours`;
 
   const first = applyStart();

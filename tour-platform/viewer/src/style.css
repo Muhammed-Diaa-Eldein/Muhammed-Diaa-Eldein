@@ -301,6 +301,8 @@ use[href="#i-play"] { fill: currentColor; stroke-width: 1; }
   font-size: 0.87rem;
   will-change: transform;
 }
+/* measurements show only while the measuring tool is open */
+#overlay:not(.measuring) .label.length { display: none; }
 .label.length {
   padding: 2px 9px;
   border-radius: 999px;

@@ -90,15 +90,39 @@ def read_xyz(path: str | Path) -> Cloud:
     return Cloud(xyz=data[:, :3].astype(np.float32), rgb=rgb)
 
 
+def read_las(path: str | Path) -> Cloud:
+    """LAS or LAZ, the survey formats most scanner software exports."""
+    try:
+        import laspy
+    except ImportError as err:
+        raise CloudError(f"{Path(path).name}: reading LAS and LAZ needs the laspy package: "
+                         f"pip install laspy lazrs") from err
+    las = laspy.read(str(path))
+    xyz = np.stack([np.asarray(las.x), np.asarray(las.y), np.asarray(las.z)], axis=1)
+    if np.abs(xyz).max() > 1e5:
+        # map coordinates (hundreds of kilometres): float32 would lose the millimetres
+        raise CloudError(f"{Path(path).name}: the points are in map coordinates. "
+                         f"Export the cloud in the scanner's own local coordinates.")
+    rgb = None
+    if all(hasattr(las, c) for c in ("red", "green", "blue")):
+        rgb = np.stack([np.asarray(las.red), np.asarray(las.green), np.asarray(las.blue)], axis=1)
+        if rgb.max() > 255:                                 # LAS stores colour as 16-bit
+            rgb = rgb >> 8
+        rgb = rgb.astype(np.uint8)
+    return Cloud(xyz=xyz.astype(np.float32), rgb=rgb)
+
+
 def read_cloud(path: str | Path) -> Cloud:
     suffix = Path(path).suffix.lower()
+    if suffix in {".las", ".laz"}:
+        return read_las(path)
     if suffix == ".ply":
         return read_ply(path)
     if suffix in {".xyz", ".txt", ".csv"}:
         return read_xyz(path)
     raise CloudError(
-        f"{Path(path).name}: only PLY and XYZ are read so far. "
-        f"Export the cloud as PLY from Lidar Extractor or RayStudio.")
+        f"{Path(path).name}: PLY, LAS, LAZ and XYZ are read. "
+        f"Export the cloud as one of these from Lidar Extractor or RayStudio.")
 
 
 def write_ply(path: str | Path, cloud: Cloud) -> None:

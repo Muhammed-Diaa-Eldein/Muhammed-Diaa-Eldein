@@ -906,6 +906,8 @@ def make_bvh(b):
     dg = bpy.context.evaluated_depsgraph_get()
     verts, polys, colors = [], [], []
     for ob in b.inside.objects:
+        if "glass" in ob.name:          # a laser scanner sees through clear glass
+            continue
         if ob.type != "MESH":
             continue
         ev = ob.evaluated_get(dg)

@@ -4,7 +4,7 @@ A job folder holds what comes back from the field:
 
     trajectory.txt   the scanner path (TUM layout)
     photos/          the 360 photos
-    cloud.ply        the point cloud                       (optional)
+    cloud.ply        the point cloud; .las and .laz also   (optional)
     marks.txt        button-press times, one per stop      (optional)
     rig.json         where the camera sits on the scanner  (optional)
     job.json         {"title": "...", "client": "..."}     (optional)
@@ -56,7 +56,8 @@ def _slug(text: str) -> str:
 
 def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset: float | None = None,
           min_stop: float = 6.0, link_distance: float = 7.0, viewer_points: int = 0,
-          skip_tiles: bool = False, log=print) -> dict:
+          skip_tiles: bool = False, model: bool = True, model_triangles: int = 300_000,
+          texture_size: int = 4096, log=print) -> dict:
     job, out = Path(job), Path(out)
     started = time.time()
     meta = {}
@@ -126,7 +127,7 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
 
     # 4. the point cloud: floor height, links, floor plan, viewer copy
     out.mkdir(parents=True, exist_ok=True)
-    cloud_path = _find(job, ["cloud.ply", "cloud.xyz", "pointcloud.ply"])
+    cloud_path = _find(job, ["cloud.ply", "cloud.laz", "cloud.las", "cloud.xyz", "pointcloud.ply"])
     occupancy = None
     cloud = None
     floor_z = float(positions[:, 2].min() - 1.5)
@@ -151,7 +152,20 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
         log("No point cloud in the job: every nearby pair of photos is linked, and there is "
             "no floor plan, dollhouse or measuring.")
 
-    links = build_links(positions, occupancy, max_distance=link_distance)
+    # 4b. one clean surface model of the whole scan (dollhouse, floor plan, moving between photos)
+    caster = surface = None
+    if cloud is not None and model:
+        try:
+            from . import mesh as meshing
+            verts, tris = meshing.build_mesh(cloud, traj.xyz, max_triangles=model_triangles, log=log)
+            surface = meshing.unwrap(verts, tris, size=texture_size)
+            caster = meshing.Caster(surface[0], surface[1])
+        except ImportError as err:
+            log(f"  no model: {err}. Install open3d, scipy and xatlas to get one.")
+        except meshing.MeshError as err:
+            log(f"  no model: {err}")
+
+    links = build_links(positions, occupancy, max_distance=link_distance, caster=caster)
 
     # 5. tiles and the tour file
     labels = meta.get("labels", {})
@@ -177,6 +191,10 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
             # how far away every direction of this photo is, read from the cloud
             depth = depth_from_cloud(cloud.xyz, positions[i], headings[i], width=1024,
                                      floor_z=floor_z, ceiling_z=ceiling_z)
+            if caster is not None:
+                # the model gives cleaner edges; the raw points fill in where the model has a gap
+                exact = meshing.depth_from_mesh(caster, positions[i], headings[i], width=1024)
+                depth = np.where(exact > 0, exact, depth).astype(np.float32)
             entry["depth"] = write_depth_png(folder / "depth.png", depth)
             entry["view"] = round(open_view(depth, headings[i]), 1)
         if not skip_tiles:
@@ -191,8 +209,15 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
     for i, entry in enumerate(panos):
         entry["links"] = [panos[j]["id"] for j in links[i]]
 
+    model_info = None
+    if surface is not None and not skip_tiles:
+        shots = [{"position": positions[i], "heading": headings[i], "path": p.path}
+                 for i, p in enumerate(placed)]
+        texture = meshing.bake_texture(*surface, shots, caster, size=texture_size, cloud=cloud, log=log)
+        model_info = meshing.write_model(out, *surface, texture)
+
     tour = {
-        "format": "mantis-tour", "version": 2,
+        "format": "mantis-tour", "version": 3,
         "title": meta.get("title", job.name), "client": meta.get("client", ""),
         "builtWith": f"mantis_tour {__version__}",
         "units": "metres", "up": "z",
@@ -201,6 +226,7 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
         "start": panos[0]["id"],
         "panos": panos,
         "floorplan": floorplan_info,
+        "model": model_info,
         "cloud": cloud_info,
         "build": {
             "matchedBy": report.mode, "clockOffset": report.clock_offset,
@@ -230,11 +256,15 @@ def main(argv=None) -> int:
     ap.add_argument("--viewer-points", type=int, default=0,
                     help="also write cloud.bin, a thinned copy of the cloud with at most this many points")
     ap.add_argument("--skip-tiles", action="store_true", help="positions only, do not cut photo tiles")
+    ap.add_argument("--no-model", action="store_true", help="do not build the surface model (faster)")
+    ap.add_argument("--model-triangles", type=int, default=300_000, help="size of the surface model")
+    ap.add_argument("--texture-size", type=int, default=4096, help="width of the picture wrapped on the model")
     args = ap.parse_args(argv)
     try:
         build(args.job, args.out, match=args.match, clock_offset=args.clock_offset,
               min_stop=args.min_stop, link_distance=args.link_distance,
-              viewer_points=args.viewer_points, skip_tiles=args.skip_tiles)
+              viewer_points=args.viewer_points, skip_tiles=args.skip_tiles,
+              model=not args.no_model, model_triangles=args.model_triangles, texture_size=args.texture_size)
     except (BuildError, ValueError) as err:
         print(f"\nCould not build the tour:\n{err}", file=sys.stderr)
         return 1

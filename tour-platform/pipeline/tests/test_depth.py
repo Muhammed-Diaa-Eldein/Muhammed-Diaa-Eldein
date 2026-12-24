@@ -74,12 +74,15 @@ def built(tmp_path_factory) -> tuple[Path, dict]:
     simulate(job, pano_width=512, density=1200, quiet=True)
     (job / "annotations.json").write_text(json.dumps({"format": "mantis-notes", "version": 1, "notes": []}))
     out = tmp_path_factory.mktemp("tour")
-    return out, build(job, out, log=lambda *_: None), job
+    return out, build(job, out, model_triangles=30_000, texture_size=1024, log=lambda *_: None), job
 
 
 def test_build_writes_depth_thumb_and_view(built):
     out, tour, _ = built
-    assert tour["version"] == 2 and tour["ceilingZ"] > tour["floorZ"] + 2
+    assert tour["version"] == 3 and tour["ceilingZ"] > tour["floorZ"] + 2
+    # the surface model and the picture wrapped around it
+    assert tour["model"]["triangles"] > 5000
+    assert (out / tour["model"]["file"]).exists() and Image.open(out / tour["model"]["texture"]).size == (1024, 1024)
     for pano in tour["panos"]:
         folder = out / "panos" / pano["id"]
         depth = read_depth_png(folder / pano["depth"]["file"])
@@ -109,5 +112,70 @@ def test_rebuild_keeps_the_owners_notes(built):
     out, _, job = built
     assert json.loads((out / "annotations.json").read_text())["notes"] == []
     (out / "annotations.json").write_text(json.dumps({"format": "mantis-notes", "version": 1, "notes": [{"id": "kept"}]}))
-    build(job, out, skip_tiles=True, log=lambda *_: None)
+    build(job, out, skip_tiles=True, model=False, log=lambda *_: None)
     assert json.loads((out / "annotations.json").read_text())["notes"] == [{"id": "kept"}]
+
+
+def _room_cloud(rng, spacing=0.02):
+    """Points on the inside of a 4 x 3 x 2.6 m room with a box standing on the floor."""
+    def plane(u, v, fixed, axis):
+        a, b = np.meshgrid(np.arange(*u, spacing), np.arange(*v, spacing))
+        cols = {0: (np.full(a.size, fixed), a.ravel(), b.ravel()),
+                1: (a.ravel(), np.full(a.size, fixed), b.ravel()),
+                2: (a.ravel(), b.ravel(), np.full(a.size, fixed))}[axis]
+        return np.stack(cols, axis=1)
+    parts = [plane((0, 3), (0, 2.6), 0, 0), plane((0, 3), (0, 2.6), 4, 0),
+             plane((0, 4), (0, 2.6), 0, 1), plane((0, 4), (0, 2.6), 3, 1),
+             plane((0, 4), (0, 3), 0, 2), plane((0, 4), (0, 3), 2.6, 2),
+             plane((1.0, 2.0), (0, 0.8), 3.0, 0), plane((3.0, 3.6), (1.0, 2.0), 0.8, 2)]   # a box: front and top
+    xyz = np.concatenate(parts)
+    return (xyz + rng.normal(0, 0.003, xyz.shape)).astype(np.float32)
+
+
+def test_model_from_a_room(tmp_path):
+    pytest = __import__("pytest")
+    pytest.importorskip("open3d"); pytest.importorskip("scipy"); pytest.importorskip("xatlas")
+    from mantis_tour import mesh as M
+    from mantis_tour.cloud import Cloud
+    rng = np.random.default_rng(3)
+    cloud = Cloud(xyz=_room_cloud(rng), rgb=None)
+    path = np.stack([np.linspace(0.8, 2.4, 30), np.full(30, 1.5), np.full(30, 1.4)], axis=1)
+    verts, tris = M.build_mesh(cloud, path, detail=0.03, max_triangles=20000, log=lambda *_: None)
+    caster = M.Caster(verts, tris)
+    # from the middle of the room, every direction hits the model, at the right distance
+    depth = M.depth_from_mesh(caster, [1.5, 1.5, 1.4], 0.0, width=256)
+    assert (depth > 0).mean() > 0.995
+    h, w = depth.shape
+    assert abs(depth[h // 2, w // 2] - 2.5) < 0.03            # straight ahead (+x): the wall at x = 4
+    assert abs(depth[h // 2, 0] - 1.5) < 0.03                 # straight behind: the wall at x = 0
+    assert abs(depth[h - 1, w // 2] - 1.4) < 0.04             # straight down: the floor
+    # every surface faces into the room
+    dirs = M.photo_directions(256, 0.0)
+    rays = np.concatenate([np.broadcast_to(np.float32([1.5, 1.5, 1.4]), dirs.shape), dirs], axis=-1)
+    hit = caster.scene.cast_rays(caster._t(rays.astype(np.float32)))
+    facing = (hit["primitive_normals"].numpy() * dirs).sum(axis=-1)
+    assert (facing[np.isfinite(hit["t_hit"].numpy())] < 0).mean() > 0.995
+    # the saved model reads back the same
+    v2, t2, uv = M.unwrap(verts, tris, size=512)
+    from PIL import Image
+    info = M.write_model(tmp_path, v2, t2, uv, Image.new("RGB", (512, 512)))
+    back = M.read_model(tmp_path, info)
+    assert np.abs(back[0] - v2).max() < 1e-3 and (back[1] == t2).all() and np.abs(back[2] - uv).max() < 1e-4
+    # two spots in the room see each other; a spot behind the wall does not
+    assert not caster.blocked(np.float32([[1, 1.5, 1.4]]), np.float32([[2.5, 1.5, 1.4]]))[0]
+    assert caster.blocked(np.float32([[1, 1.5, 1.4]]), np.float32([[5.0, 1.5, 1.4]]))[0]
+
+
+def test_reads_las(tmp_path):
+    pytest = __import__("pytest")
+    laspy = pytest.importorskip("laspy")
+    from mantis_tour.cloud import read_cloud
+    rng = np.random.default_rng(1)
+    xyz = rng.uniform(-5, 5, (500, 3))
+    las = laspy.LasData(laspy.LasHeader(point_format=2, version="1.2"))
+    las.header.scales = [0.001] * 3
+    las.x, las.y, las.z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+    las.red = las.green = las.blue = np.full(500, 200 * 256, np.uint16)
+    las.write(str(tmp_path / "cloud.las"))
+    cloud = read_cloud(tmp_path / "cloud.las")
+    assert np.abs(cloud.xyz - xyz).max() < 2e-3 and (cloud.rgb == 200).all()

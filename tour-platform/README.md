@@ -78,12 +78,12 @@ Then open `http://localhost:8000` in a browser.
 
 | For visitors | What it does |
 |---|---|
-| Inside | Drag to look around. Click the floor or a ring to walk there. The picture moves through the room instead of fading. |
-| Dollhouse | The whole apartment from outside, built from the photos and the scan. Click a place to go in. |
+| Inside | Drag to look around. Click the floor or a ring to walk there. The move happens inside a 3D model of the place, painted from both photos, so it reads as walking and not as a fade. |
+| Dollhouse | The whole apartment from outside: one solid 3D model built from the scan and coloured from the photos. Click a place to go in. |
 | Floor plan | The same model from straight above, with wall lines and room names. |
 | Places | A strip of small pictures to jump to any place. |
 | Play | Walks through the tour by itself. |
-| Measure | Click two points to read the distance. |
+| Measure | Opens the measuring tool: click two points to read the distance. Measurements, the owner's included, show only while this tool is open. |
 | Share | Copies a link that opens on the place you are looking at. |
 
 The owner opens the same tour with `?edit` at the end of the address:
@@ -92,7 +92,7 @@ The owner opens the same tour with `?edit` at the end of the address:
 |---|---|
 | Notes | Click anything in the room to pin a note with a title, text and a link. |
 | Places | Rename a place, hide it from visitors, choose where the tour opens. |
-| Measurements | Keep a measurement so visitors see it. |
+| Measurements | Keep a measurement. Visitors see it when they open the measuring tool. |
 | Details | Title, a line under it, and a contact button on the opening screen. |
 
 Changes are kept in the owner's browser. **Download the file** saves them as
@@ -110,7 +110,7 @@ jobs/
   Client name/
     Apartment name/
       trajectory.txt     scanner path, exported from Lidar Extractor
-      cloud.ply          point cloud (optional, but needed for plan, dollhouse, measuring)
+      cloud.ply          point cloud, or cloud.las / cloud.laz (optional, but needed for plan, dollhouse, measuring)
       photos/            the 360 photos, as stitched JPG files
       marks.txt          stop marks (optional)
       rig.json           camera offset (optional until measured)
@@ -164,8 +164,8 @@ python -m pytest -q
 - The phone app that triggers the camera (needs the camera and the Insta360 SDK)
 - Uploading from the field and hosting for clients
 - Sign-in for owners and saving their changes on a server
-- One clean mesh for the dollhouse. It is now built from each photo's own
-  depth, so places no photo saw stay empty and edges can look ragged
-- Reading LAS, LAZ and E57 point clouds (only PLY and XYZ so far)
+- Reading E57 point clouds (PLY, LAS, LAZ and XYZ are read)
+- Glass and mirrors: a laser scanner sees through one and is fooled by the
+  other, so the model has gaps or false walls there until they are masked
 
 More detail on the files is in [`docs/formats.md`](docs/formats.md).

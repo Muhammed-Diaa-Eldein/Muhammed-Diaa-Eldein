@@ -49,7 +49,7 @@ def test_stops_found(job, truth):
 
 @pytest.mark.parametrize("mode", ["time", "order", "marks"])
 def test_build_matches_truth(job, truth, tmp_path, mode):
-    tour = build(job, tmp_path / "tour", match=mode, skip_tiles=True, log=lambda *_: None)
+    tour = build(job, tmp_path / "tour", match=mode, skip_tiles=True, model=False, log=lambda *_: None)
     _check(tour, truth)
     assert tour["build"]["matchedBy"] == mode
     assert abs(tour["floorZ"]) < 0.03
@@ -58,7 +58,7 @@ def test_build_matches_truth(job, truth, tmp_path, mode):
 
 
 def test_thinned_cloud_is_written_on_request(job, tmp_path):
-    tour = build(job, tmp_path / "tour", skip_tiles=True, viewer_points=50_000, log=lambda *_: None)
+    tour = build(job, tmp_path / "tour", skip_tiles=True, model=False, viewer_points=50_000, log=lambda *_: None)
     assert 0 < tour["cloud"]["count"] <= 50_000
     assert (tmp_path / "tour" / "cloud.bin").stat().st_size == tour["cloud"]["count"] * 15
 
@@ -93,7 +93,7 @@ def test_build_without_cloud_still_links(job, tmp_path):
     (bare / "photos").symlink_to(job / "photos")
     (bare / "trajectory.txt").write_bytes((job / "trajectory.txt").read_bytes())
     (bare / "rig.json").write_bytes((job / "rig.json").read_bytes())
-    tour = build(bare, tmp_path / "tour", skip_tiles=True, log=lambda *_: None)
+    tour = build(bare, tmp_path / "tour", skip_tiles=True, model=False, log=lambda *_: None)
     assert tour["cloud"] is None and tour["floorplan"] is None
     assert all(p["links"] for p in tour["panos"])
 
@@ -193,10 +193,11 @@ def test_jobs_folder_is_built_by_client_and_apartment(job, tmp_path):
     (broken / "photos").mkdir(parents=True)
 
     quiet = lambda *_: None
-    results = build_all(tmp_path / "jobs", tmp_path / "tours", log=quiet)
+    results = build_all(tmp_path / "jobs", tmp_path / "tours", log=quiet, model=False)
     assert [r["status"] for r in results] == ["built", "failed"]
     index = json.loads((tmp_path / "tours" / "index.json").read_text())
     assert index == [{"client": "Client A", "title": "Flat 12", "path": "Client A/Flat 12/",
-                      "photos": 8, "built": index[0]["built"]}]
-    again = build_all(tmp_path / "jobs", tmp_path / "tours", log=quiet)
+                      "photos": 8, "built": index[0]["built"], "cover": index[0]["cover"]}]
+    assert index[0]["cover"].endswith("thumb.jpg")
+    again = build_all(tmp_path / "jobs", tmp_path / "tours", log=quiet, model=False)
     assert again[0]["status"] == "up to date"

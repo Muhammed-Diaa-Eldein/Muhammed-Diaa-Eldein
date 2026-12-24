@@ -1,3 +1,11 @@
 numpy>=1.26
 pillow>=10
 pytest>=8
+# the surface model (dollhouse, floor plan, moving between photos); without these the tour
+# still builds, with a simpler dollhouse
+open3d>=0.19
+scipy>=1.11
+xatlas>=0.0.9
+# LAS and LAZ point clouds
+laspy>=2.5
+lazrs>=0.6
