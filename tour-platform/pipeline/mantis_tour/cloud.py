@@ -1,0 +1,200 @@
+"""Point cloud reading, thinning and the helpers built on it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+
+class CloudError(ValueError):
+    """The point cloud file could not be understood."""
+
+
+@dataclass
+class Cloud:
+    xyz: np.ndarray                 # (N, 3) float32, metres
+    rgb: np.ndarray | None = None   # (N, 3) uint8
+
+    def __len__(self) -> int:
+        return len(self.xyz)
+
+
+_PLY_TYPES = {
+    "char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1",
+    "short": "i2", "int16": "i2", "ushort": "u2", "uint16": "u2",
+    "int": "i4", "int32": "i4", "uint": "u4", "uint32": "u4",
+    "float": "f4", "float32": "f4", "double": "f8", "float64": "f8",
+}
+
+
+def read_ply(path: str | Path) -> Cloud:
+    path = Path(path)
+    with path.open("rb") as fh:
+        if fh.readline().strip() != b"ply":
+            raise CloudError(f"{path.name} is not a PLY file")
+        fmt, count, props, in_vertex = None, 0, [], False
+        while True:
+            line = fh.readline()
+            if not line:
+                raise CloudError(f"{path.name}: header never ends")
+            parts = line.decode("ascii", "replace").split()
+            if not parts:
+                continue
+            if parts[0] == "format":
+                fmt = parts[1]
+            elif parts[0] == "element":
+                in_vertex = parts[1] == "vertex"
+                if in_vertex:
+                    count = int(parts[2])
+            elif parts[0] == "property" and in_vertex:
+                if parts[1] == "list":
+                    raise CloudError(f"{path.name}: list properties on points are not supported")
+                props.append((parts[2], _PLY_TYPES[parts[1]]))
+            elif parts[0] == "end_header":
+                break
+
+        names = [n for n, _ in props]
+        if not {"x", "y", "z"} <= set(names):
+            raise CloudError(f"{path.name}: no x, y, z columns")
+        if fmt == "ascii":
+            data = np.loadtxt(fh, max_rows=count, ndmin=2)
+            cols = {n: data[:, i] for i, n in enumerate(names)}
+        else:
+            order = "<" if fmt == "binary_little_endian" else ">"
+            dtype = np.dtype([(n, order + t) for n, t in props])
+            rec = np.frombuffer(fh.read(count * dtype.itemsize), dtype=dtype, count=count)
+            cols = {n: rec[n] for n in names}
+
+    xyz = np.column_stack([cols["x"], cols["y"], cols["z"]]).astype(np.float32)
+    rgb = None
+    if {"red", "green", "blue"} <= set(names):
+        rgb = np.column_stack([cols["red"], cols["green"], cols["blue"]])
+        if rgb.dtype != np.uint8:
+            scale = 255.0 if rgb.max() <= 1.0 else (255.0 / 65535.0 if rgb.max() > 255 else 1.0)
+            rgb = np.clip(rgb * scale, 0, 255)
+        rgb = rgb.astype(np.uint8)
+    return Cloud(xyz=xyz, rgb=rgb)
+
+
+def read_xyz(path: str | Path) -> Cloud:
+    """Plain text: x y z [r g b] per line."""
+    data = np.loadtxt(path, ndmin=2, comments="#")
+    if data.shape[1] < 3:
+        raise CloudError(f"{Path(path).name}: fewer than 3 columns")
+    rgb = None
+    if data.shape[1] >= 6:
+        rgb = data[:, 3:6]
+        rgb = (rgb * 255 if rgb.max() <= 1.0 else rgb).clip(0, 255).astype(np.uint8)
+    return Cloud(xyz=data[:, :3].astype(np.float32), rgb=rgb)
+
+
+def read_cloud(path: str | Path) -> Cloud:
+    suffix = Path(path).suffix.lower()
+    if suffix == ".ply":
+        return read_ply(path)
+    if suffix in {".xyz", ".txt", ".csv"}:
+        return read_xyz(path)
+    raise CloudError(
+        f"{Path(path).name}: only PLY and XYZ are read so far. "
+        f"Export the cloud as PLY from Lidar Extractor or RayStudio.")
+
+
+def write_ply(path: str | Path, cloud: Cloud) -> None:
+    n = len(cloud)
+    fields = [("x", "<f4"), ("y", "<f4"), ("z", "<f4")]
+    if cloud.rgb is not None:
+        fields += [("red", "u1"), ("green", "u1"), ("blue", "u1")]
+    rec = np.empty(n, dtype=np.dtype(fields))
+    rec["x"], rec["y"], rec["z"] = cloud.xyz[:, 0], cloud.xyz[:, 1], cloud.xyz[:, 2]
+    if cloud.rgb is not None:
+        rec["red"], rec["green"], rec["blue"] = cloud.rgb[:, 0], cloud.rgb[:, 1], cloud.rgb[:, 2]
+    header = ["ply", "format binary_little_endian 1.0", f"element vertex {n}",
+              "property float x", "property float y", "property float z"]
+    if cloud.rgb is not None:
+        header += ["property uchar red", "property uchar green", "property uchar blue"]
+    header.append("end_header")
+    with open(path, "wb") as fh:
+        fh.write(("\n".join(header) + "\n").encode("ascii"))
+        fh.write(rec.tobytes())
+
+
+# ------------------------------------------------------------------ helpers
+
+def _voxel_keys(xyz: np.ndarray, size: float, origin: np.ndarray) -> np.ndarray:
+    idx = np.floor((xyz - origin) / size).astype(np.int64)
+    return (idx[:, 0] << 42) | (idx[:, 1] << 21) | idx[:, 2]
+
+
+def thin(cloud: Cloud, voxel: float, max_points: int | None = None, seed: int = 0) -> Cloud:
+    """Keep one point per `voxel`-sized cube; then cap at `max_points` at random."""
+    origin = cloud.xyz.min(axis=0) - voxel
+    keys = _voxel_keys(cloud.xyz, voxel, origin)
+    _, first = np.unique(keys, return_index=True)
+    first.sort()
+    if max_points is not None and len(first) > max_points:
+        rng = np.random.default_rng(seed)
+        first = np.sort(rng.choice(first, size=max_points, replace=False))
+    return Cloud(xyz=cloud.xyz[first], rgb=None if cloud.rgb is None else cloud.rgb[first])
+
+
+def floor_height(cloud: Cloud, bin_size: float = 0.02) -> float:
+    """Height of the floor: the lowest well-populated level in the cloud."""
+    z = cloud.xyz[:, 2]
+    lo, hi = float(np.percentile(z, 0.5)), float(np.percentile(z, 99.5))
+    bins = max(10, int(np.ceil((hi - lo) / bin_size)))
+    hist, edges = np.histogram(z, bins=bins, range=(lo, hi))
+    strong = np.flatnonzero(hist >= 0.3 * hist.max())
+    k = int(strong[0])
+    return float(0.5 * (edges[k] + edges[k + 1]))
+
+
+def ceiling_height(cloud: Cloud, bin_size: float = 0.02) -> float:
+    """Height of the ceiling: the highest well-populated level in the cloud."""
+    z = cloud.xyz[:, 2]
+    lo, hi = float(np.percentile(z, 0.5)), float(np.percentile(z, 99.5))
+    bins = max(10, int(np.ceil((hi - lo) / bin_size)))
+    hist, edges = np.histogram(z, bins=bins, range=(lo, hi))
+    strong = np.flatnonzero(hist >= 0.3 * hist.max())
+    k = int(strong[-1])
+    return float(0.5 * (edges[k] + edges[k + 1]))
+
+
+class Occupancy:
+    """Which small cubes of space contain scanned points."""
+
+    def __init__(self, cloud: Cloud, voxel: float = 0.05):
+        self.voxel = voxel
+        self.origin = cloud.xyz.min(axis=0).astype(np.float64) - voxel
+        self.keys = np.unique(_voxel_keys(cloud.xyz.astype(np.float64), voxel, self.origin))
+
+    def occupied(self, xyz: np.ndarray) -> np.ndarray:
+        idx = np.floor((np.asarray(xyz, np.float64) - self.origin) / self.voxel).astype(np.int64)
+        inside = np.all((idx >= 0) & (idx < (1 << 21)), axis=1)     # outside the scan = empty
+        idx[~inside] = 0
+        keys = (idx[:, 0] << 42) | (idx[:, 1] << 21) | idx[:, 2]
+        pos = np.searchsorted(self.keys, keys)
+        pos[pos >= len(self.keys)] = len(self.keys) - 1
+        return inside & (self.keys[pos] == keys)
+
+    def blocked(self, a: np.ndarray, b: np.ndarray, *, clear_ends: float = 0.35,
+                min_hits: int = 2) -> bool:
+        """Is there scanned material on the straight line between a and b?"""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        length = float(np.linalg.norm(b - a))
+        if length <= 2 * clear_ends:
+            return False
+        steps = int(np.ceil((length - 2 * clear_ends) / (self.voxel / 2))) + 1
+        s = np.linspace(clear_ends, length - clear_ends, steps) / length
+        pts = a[None, :] + s[:, None] * (b - a)[None, :]
+        return int(self.occupied(pts).sum()) >= min_hits
+
+
+def write_viewer_cloud(path: str | Path, cloud: Cloud) -> dict:
+    """Compact binary for the web viewer: all xyz as float32, then all rgb as uint8."""
+    rgb = cloud.rgb if cloud.rgb is not None else np.full((len(cloud), 3), 200, np.uint8)
+    with open(path, "wb") as fh:
+        fh.write(np.ascontiguousarray(cloud.xyz, dtype="<f4").tobytes())
+        fh.write(np.ascontiguousarray(rgb, dtype=np.uint8).tobytes())
+    return {"file": Path(path).name, "count": int(len(cloud)), "layout": "xyz-f32,rgb-u8"}

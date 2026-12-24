@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mantis Tours</title>
+<link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="360 view. Drag to look around, use the arrow keys to turn."></canvas>
+
+<header class="where">
+  <p class="tour-title" id="tourTitle"></p>
+  <button class="room" id="roomButton" type="button" aria-expanded="false" aria-controls="roomList">
+    <span id="roomName"></span>
+    <svg viewBox="0 0 12 8" width="12" height="8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <ul class="room-list" id="roomList" hidden></ul>
+</header>
+
+<nav class="tools" aria-label="View and tools">
+  <div class="views" role="group" aria-label="View">
+    <button type="button" id="walkBtn" aria-pressed="true">Walk through</button>
+    <button type="button" id="dollBtn" aria-pressed="false">Dollhouse</button>
+  </div>
+  <button type="button" class="tool" id="measureBtn" aria-pressed="false">Measure</button>
+  <button type="button" class="tool" id="pointsBtn" aria-pressed="false" hidden>Scan points</button>
+</nav>
+
+<aside class="plan" id="plan" aria-label="Floor plan">
+  <canvas id="planCanvas"></canvas>
+  <button type="button" class="plan-toggle" id="planToggle" aria-expanded="true" aria-controls="planCanvas">Hide plan</button>
+</aside>
+
+<p class="hint" id="hint" role="status" hidden></p>
+<div id="labels" aria-hidden="true"></div>
+
+<div class="message" id="message" hidden>
+  <h1 id="messageTitle"></h1>
+  <p id="messageBody"></p>
+</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

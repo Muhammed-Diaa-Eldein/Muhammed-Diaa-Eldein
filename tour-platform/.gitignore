@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# built output and field data are large and are not kept in git
+/demo/
+/jobs/
+/tours/
+/viewer/tour/
+/viewer/tours/
