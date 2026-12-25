@@ -165,3 +165,36 @@ def test_first_staff_account_comes_from_the_command_line(tmp_path):
         running.sign_in("boss@mantis.test", "a-good-long-one")
     finally:
         running.stop()
+
+
+def test_staff_download_the_phone_app_from_the_office(tmp_path):
+    empty = tmp_path / "no-app"
+    empty.mkdir()
+    from conftest import make_settings, Running, hashed
+    running = Running(make_settings(tmp_path / "data", phone_app=empty))
+    try:
+        running.db.add_user(STAFF[0], "staff", hashed(STAFF[1]), "Test Staff")
+        staff = running.staff()
+        assert staff.get("/api/phone-app").json() == {"available": False, "name": None, "bytes": None}
+        assert staff.get("/phone-app").status == 404
+
+        folder = running.settings.data / "app"
+        folder.mkdir()
+        (folder / "mantis-field-0.1.0.apk").write_bytes(b"PK-old")
+        time.sleep(0.05)
+        (folder / "mantis-field-0.2.0.apk").write_bytes(b"PK-newer-file")
+        info = staff.get("/api/phone-app").json()
+        assert info == {"available": True, "name": "mantis-field-0.2.0.apk", "bytes": 13}
+        answer = staff.get("/phone-app")
+        assert answer.status == 200 and answer.body == b"PK-newer-file"
+        assert answer.headers["content-type"] == "application/vnd.android.package-archive"
+        assert "mantis-field-0.2.0.apk" in answer.headers["content-disposition"]
+
+        # nobody else gets it: a visitor is sent to sign in, an owner to their own page
+        assert running.anyone().get("/phone-app").status == 303
+        assert running.anyone().get("/api/phone-app").status == 401
+        owner = running.add_owner("owner@example.com", "owner-password-1")
+        assert owner.get("/phone-app").headers["location"] == "/my"
+        assert owner.get("/api/phone-app").status == 403
+    finally:
+        running.stop()

@@ -15,6 +15,8 @@ class Settings:
     data: Path
     viewer: Path = _REPO / "viewer"
     pipeline: Path = _REPO / "pipeline"
+    # where the phone app's installable file is looked for (the newest .apk wins); <data>/app is looked in first
+    phone_app: Path = _REPO / "app-android" / "dist"
     # extra words for `python -m mantis_tour.build`, for example ["--no-model"]
     build_args: list[str] = field(default_factory=list)
     python: str = sys.executable
@@ -32,6 +34,7 @@ class Settings:
         self.data = Path(self.data).resolve()
         self.viewer = Path(self.viewer).resolve()
         self.pipeline = Path(self.pipeline).resolve()
+        self.phone_app = Path(self.phone_app).resolve()
 
     @property
     def jobs_dir(self) -> Path: return self.data / "jobs"

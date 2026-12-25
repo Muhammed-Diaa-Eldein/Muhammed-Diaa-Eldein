@@ -689,6 +689,33 @@ def create_app(settings: Settings) -> FastAPI:
     app.get("/staff/upload", include_in_schema=False)(staff_page("upload.html"))
     app.get("/staff/owners", include_in_schema=False)(staff_page("owners.html"))
 
+    def phone_app_file() -> Path | None:
+        """The phone app's installable file: the newest .apk in <data>/app, else the one that came with the code."""
+        for folder in (settings.data / "app", settings.phone_app):
+            found = sorted(folder.glob("*.apk"), key=lambda f: f.stat().st_mtime) if folder.is_dir() else []
+            if found:
+                return found[-1]
+        return None
+
+    @app.get("/api/phone-app", include_in_schema=False)
+    def phone_app_info(_user=Depends(staff)):
+        file = phone_app_file()
+        return {"available": file is not None, "name": file.name if file else None,
+                "bytes": file.stat().st_size if file else None}
+
+    @app.get("/phone-app", include_in_schema=False)
+    def phone_app_download(request: Request):
+        """Staff open this address on the phone, sign in, and the app downloads."""
+        user = identify(request)
+        if not user:
+            return to_sign_in(request)
+        if user["role"] != "staff":
+            return RedirectResponse("/my", status_code=303)
+        file = phone_app_file()
+        if file is None:
+            raise HTTPException(404, "The phone app is not on this server yet. Put its .apk file in the data folder, under app.")
+        return FileResponse(file, media_type="application/vnd.android.package-archive", filename=file.name)
+
     @app.get("/my", include_in_schema=False)
     def my_page(request: Request):
         return page("my.html") if identify(request) else to_sign_in(request)

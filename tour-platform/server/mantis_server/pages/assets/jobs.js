@@ -152,3 +152,11 @@ if (await shell()) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   refresh();
 }
+
+// The button for the phone app shows only when the office has the app's file.
+api('/api/phone-app').then(({ ok, data }) => {
+  if (ok && data.available) {
+    $('phoneApp').hidden = false;
+    $('phoneApp').title = `${data.name}, ${bytes(data.bytes)}. Open this page on the phone to install it.`;
+  }
+});

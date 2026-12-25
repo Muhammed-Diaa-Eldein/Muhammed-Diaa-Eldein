@@ -26,6 +26,10 @@ installing. If you later install a build made on another computer, remove this o
 (the two are signed with different test keys, and Android refuses to replace one with the
 other).
 
+The office server also hands this file out: staff open `<office address>/phone-app` in
+the phone's browser, sign in, and the download starts. To give out a newer build, put its
+`.apk` in the server's data folder under `app/`.
+
 ## Build and install
 
 You need Android Studio (any recent version) and an internet connection for the first

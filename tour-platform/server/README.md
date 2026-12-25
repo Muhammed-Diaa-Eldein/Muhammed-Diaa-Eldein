@@ -109,6 +109,7 @@ Useful options for `serve`:
 | `/staff/` | Staff | Jobs: what is uploaded, waiting, building, ready or failed. Build again, stop a build, read the build log, open the tour, copy the visitor link |
 | `/staff/upload` | Staff | Upload a scan: choose client and apartment, pick files or a whole folder, watch each file go up |
 | `/staff/owners` | Staff | Give an owner a sign-in for a tour, and copy the links and the password to send them |
+| `/phone-app` | Staff | Downloads the phone app's installable file. Open it in the phone's browser, sign in, and install. The Jobs page has a button for it when the file is there |
 | `/my` | Owners (and staff) | Their tours, and changing their password |
 | `/t/<client>/<apartment>/` | Anyone with the link | The tour. No sign-in |
 | `/t/<client>/<apartment>/?edit` | The owner | The same tour, asking for the owner's sign-in and then opening the owner tools |
@@ -146,6 +147,8 @@ runs and the viewer behaves as before.
   history/<client>/<apartment>/   the last 20 saved versions of each tour's annotations, and saves.log (who, when)
   logs/<client>/<apartment>/      one log file per build
   work/                           scratch space for the build in progress
+  app/                            optional: put a newer phone app (.apk) here; the newest file is the one `/phone-app` gives out.
+                                  Without it, the file that came with the code is used (app-android/dist)
   mantis.db                       accounts, which owner may change which tour, jobs and the queue (SQLite)
   secret.key                      signs the sessions; made on first run
 ```
