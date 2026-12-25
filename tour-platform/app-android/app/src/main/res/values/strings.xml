@@ -86,6 +86,7 @@
     <string name="cam_practice">Practise without a camera</string>
     <string name="cam_practice_on">Practice camera. These photos are not real.</string>
     <string name="cam_connected">%1$s connected</string>
+    <string name="cam_connected_practice">Practice camera connected</string>
     <string name="cam_battery">Battery %1$d%%</string>
     <string name="cam_battery_charging">Battery %1$d%%, charging</string>
     <string name="cam_battery_low">Camera battery is low</string>

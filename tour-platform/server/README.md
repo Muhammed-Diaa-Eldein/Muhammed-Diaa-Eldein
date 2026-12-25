@@ -39,7 +39,8 @@ Not run, and to be checked on the real setup:
 - **The phone app on a phone.** Its upload code has been run against this
   server (`app-android`, `RealOfficeServerTest`: a cut upload resumed, a
   changed `job.json` replaced, `sent` answered what was missing, and with a
-  scan path the tour was built). The app itself has not been built or run.
+  scan path the tour was built). The app builds and starts in a test on a computer,
+  but has not been run on a phone.
 - **Really large files.** The largest upload tested is 48 MB in one request
   and 20 MB in pieces. Files of several GB follow the same code path (bytes go
   straight to disk, memory does not grow), but none has been sent.

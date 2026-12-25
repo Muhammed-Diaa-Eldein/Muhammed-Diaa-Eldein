@@ -38,9 +38,9 @@ that settles it on the first day:
    been seen. The reader takes the first number on each line.
 
 Other things that have not met real hardware: the server on Windows, the
-phone app (its installable file has not been built yet: that needs Android
-Studio, one command, see its README; its camera and upload code is tested
-against a pretend camera and the real server), and Gaussian splat training
+phone app (it builds, and a test walks the real app through a whole job on
+a computer in English and Arabic, but it has not been installed on a
+phone or met a real camera), and Gaussian splat training
 (which needs an NVIDIA graphics card). Each part's own README says exactly what was run.
 
 ## Try it now, with the sample apartment

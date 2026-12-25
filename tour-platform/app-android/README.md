@@ -13,9 +13,18 @@ hand outdoors, in the colours of the web viewer.
 | | |
 |---|---|
 | `core` module (camera control, records, upload) | Built and tested here: **109 tests, 0 failed, 0 skipped**, plus 2 that run the upload code against the real office server (`tour-platform/server`) when one is named, which also pass. Also checked that it uses nothing missing on Android 8.0. |
-| `app` module (the screens, Android glue) | Complete and reviewed, **but the APK was not built here**: the Android build tools and libraries are only on Google's download servers, which this build machine may not reach. Its Kotlin was type-checked another way (see "What was checked"). |
+| `app` module (the screens, Android glue) | **Builds and starts.** The installable file is in `dist/` (11.5 MB, Android 8.0 and newer, English and Arabic). A test starts the real app on a computer and walks through a whole job with the practice camera in both languages; pictures of its screens are in `../screenshots/`. It has **not been installed on a phone** and has not met a real camera. |
 | Real camera, real scanner | **Nothing has been tried on real hardware.** See "First day with the real camera". |
 | Real office server | The upload code (`core`) was run against it: a cut upload resumed, a changed `job.json` replaced, the office said what it still needed, and with a scan path it built the tour. The app itself, on a phone, has not been run against it. |
+
+## Install without building
+
+`dist/mantis-field-0.1.0-debug.apk` is ready to install. Download it on the phone (or
+copy it over), open it, and allow "install unknown apps" when Android asks. It is a test
+build: Android will say it is from an unknown developer, and Play Protect may ask before
+installing. If you later install a build made on another computer, remove this one first
+(the two are signed with different test keys, and Android refuses to replace one with the
+other).
 
 ## Build and install
 
@@ -36,12 +45,7 @@ build.
    `app/build/outputs/apk/debug/app-debug.apk`. Copy it to a phone and open it, or
    `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
-Because this first build has never been run, it may stop at a compile error in the
-`app` module. The most likely places are the few files that touch AndroidX directly:
-`MainActivity.kt`, `work/SendWorker.kt`, `state/JobViewModel.kt` (WorkManager),
-`ui/AppRoot.kt` and `ui/screens/JobScreen.kt` (view models, back button),
-`ui/screens/FilesTab.kt` and `SendTab.kt` (file picker, permission). All library
-versions are in one file, `gradle/libs.versions.toml`.
+All library versions are in one file, `gradle/libs.versions.toml`.
 
 To build and test only the shared logic, on any machine with Java 17 or newer and no
 Android tools:
@@ -140,20 +144,26 @@ Details, and how to put the native SDK behind the same interface later:
 * The `core` module uses no Java call that Android 8.0 lacks (checked by the build, and
   the check itself was tried with a deliberate mistake).
 
-**Checked another way: the `app` module's Kotlin.** It could not be built, so it was
-type-checked with the Kotlin compiler and the Compose compiler plugin against the built
-`core` module, the real Compose libraries (JetBrains' desktop build of the same source,
-version 1.8.2), the Android framework classes (the `android-all` jar of the Robolectric
-project, Android 15) and hand-written stand-ins for the AndroidX classes it uses
-(activity, lifecycle, WorkManager, NotificationCompat). Result: no errors, no warnings.
-This shows the code is consistent with Compose, with the Android framework and with
-itself. It does **not** show that it matches the real AndroidX libraries (the stand-ins
-were written from memory of their signatures), that the resources and manifest pass
-Android's packaging, or how any screen looks or behaves.
+**The `app` module builds and starts.** The real Android build (Android Gradle plugin
+8.11.1, compile SDK 36, the real AndroidX and Compose libraries) compiled it and packaged
+the installable file without an error or a compiler warning. Android's own checker (lint)
+reports 0 errors and 30 style notes.
+
+`./gradlew :app:testDebugUnitTest` then starts the real app on the computer, on a copy of
+Android 15 that runs without a phone (Robolectric), once in English and once in Arabic.
+It skips sign-in, makes a job, connects the practice camera, notes the scanner start,
+takes three photos through the countdown, opens the Files and Send tabs, goes back to
+the list, and opens Settings and the clock card. It checks that the capture record holds
+three photos and saves a picture of each of the 11 screens (`app/build/screens/`; the
+ones in `../screenshots/app-*.jpg` come from there). Arabic is laid out right to left.
+
+This shows the app starts, every screen draws, and the taps lead where they should. It
+does **not** show how the app behaves on a real phone: touch, the keyboard, permissions,
+Wi-Fi, notifications, the file picker and the background upload were not exercised.
 
 **Not checked at all:**
 
-* building, installing and running the app; every screen, in both languages;
+* installing and running the app on a phone;
 * the camera: nothing was sent to a real X5 or X6;
 * the scanner: no real export was seen, so the time base of its path file is unknown;
 * the app on a phone against the office server. The upload code itself was run against the

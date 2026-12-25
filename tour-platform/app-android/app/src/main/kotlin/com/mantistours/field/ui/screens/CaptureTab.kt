@@ -252,7 +252,7 @@ private fun CameraPanel(vm: JobViewModel, camera: CameraUi) {
                 Box(Modifier.size(10.dp).background(if (camera.practice) Brand.Amber else Brand.Mantis, CircleShape))
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    stringResource(R.string.cam_connected, camera.model),
+                    if (camera.practice) stringResource(R.string.cam_connected_practice) else stringResource(R.string.cam_connected, camera.model),
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

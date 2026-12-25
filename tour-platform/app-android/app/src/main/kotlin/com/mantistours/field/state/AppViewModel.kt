@@ -205,6 +205,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } catch (e: IOException) {
                     NewJobUi(failure = UiText(R.string.newjob_error_create, e.message.orEmpty()))
+                } catch (e: IllegalArgumentException) {
+                    // A name the phone's storage cannot write as a folder name.
+                    NewJobUi(failure = UiText(R.string.newjob_error_create, e.message.orEmpty()))
                 }
             }
             when (outcome) {

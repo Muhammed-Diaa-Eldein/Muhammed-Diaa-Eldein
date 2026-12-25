@@ -44,6 +44,25 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    testOptions {
+        unitTests {
+            // The screen tests start the real app on this computer, with its real texts and pictures.
+            isIncludeAndroidResources = true
+            all { test ->
+                test.maxHeapSize = "3g"
+                test.setForkEvery(1)
+                // Arabic folder names: this computer must read file names as UTF-8, as every phone does.
+                test.environment("LC_ALL", "C.UTF-8")
+                // Where the screen pictures go: app/build/screens
+                test.systemProperty("mantis.screens.dir", layout.buildDirectory.dir("screens").get().asFile.path)
+                test.systemProperty("roborazzi.test.record", "true")
+                providers.gradleProperty("robolectricRepo").orNull?.let {
+                    test.systemProperty("robolectric.dependency.repo.url", it)
+                }
+            }
+        }
+    }
 }
 
 kotlin {
@@ -70,4 +89,13 @@ dependencies {
     implementation(libs.compose.material.icons)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
+
+    testImplementation(libs.junit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.androidx.work.testing)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

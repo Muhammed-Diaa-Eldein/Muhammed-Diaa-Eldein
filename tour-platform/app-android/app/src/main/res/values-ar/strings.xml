@@ -86,6 +86,7 @@
     <string name="cam_practice">جرّب من غير كاميرا</string>
     <string name="cam_practice_on">كاميرا تجريبية. الصور دي مش حقيقية.</string>
     <string name="cam_connected">%1$s متصلة</string>
+    <string name="cam_connected_practice">الكاميرا التجريبية متصلة</string>
     <string name="cam_battery">البطارية %1$d%%</string>
     <string name="cam_battery_charging">البطارية %1$d%%، بتشحن</string>
     <string name="cam_battery_low">بطارية الكاميرا ضعيفة</string>

@@ -9,3 +9,5 @@ captures/
 *.aab
 *.keystore
 *.jks
+# the one installable file kept in the repository, so it can be downloaded straight to a phone
+!dist/*.apk
