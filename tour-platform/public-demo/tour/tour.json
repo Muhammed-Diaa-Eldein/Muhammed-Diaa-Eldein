@@ -1,0 +1,649 @@
+{
+ "format": "mantis-tour",
+ "version": 3,
+ "title": "Garden City apartment",
+ "client": "Sample data",
+ "builtWith": "mantis_tour 0.1.0",
+ "units": "metres",
+ "up": "z",
+ "floorZ": 0.0001,
+ "ceilingZ": 2.801,
+ "start": "01-living-room-by-the-window",
+ "panos": [
+  {
+   "id": "01-living-room-by-the-window",
+   "label": "Living room, by the window",
+   "source": "IMG_20270110_113012_00_001.jpg",
+   "position": [
+    2.5998,
+    0.9498,
+    1.5
+   ],
+   "heading": 149.996,
+   "stop": {
+    "from": 7.0,
+    "to": 18.9,
+    "spread": 0.0017
+   },
+   "view": 120.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "02-living-room",
+    "06-living-room-by-the-door",
+    "03-living-room-dining-corner",
+    "07-hallway",
+    "04-kitchen"
+   ]
+  },
+  {
+   "id": "02-living-room",
+   "label": "Living room",
+   "source": "IMG_20270110_113030_00_002.jpg",
+   "position": [
+    3.3998,
+    2.5,
+    1.4998
+   ],
+   "heading": -169.998,
+   "stop": {
+    "from": 24.6,
+    "to": 36.5,
+    "spread": 0.002
+   },
+   "view": -110.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "06-living-room-by-the-door",
+    "01-living-room-by-the-window",
+    "03-living-room-dining-corner",
+    "07-hallway",
+    "04-kitchen"
+   ]
+  },
+  {
+   "id": "03-living-room-dining-corner",
+   "label": "Living room, dining corner",
+   "source": "IMG_20270110_113047_00_003.jpg",
+   "position": [
+    2.7001,
+    4.3001,
+    1.5002
+   ],
+   "heading": 59.996,
+   "stop": {
+    "from": 42.5,
+    "to": 54.4,
+    "spread": 0.0019
+   },
+   "view": -75.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "04-kitchen",
+    "02-living-room",
+    "05-kitchen-by-the-fridge",
+    "06-living-room-by-the-door",
+    "01-living-room-by-the-window",
+    "07-hallway"
+   ]
+  },
+  {
+   "id": "04-kitchen",
+   "label": "Kitchen",
+   "source": "IMG_20270110_113105_00_005.jpg",
+   "position": [
+    2.7,
+    6.05,
+    1.5
+   ],
+   "heading": -75.005,
+   "stop": {
+    "from": 60.1,
+    "to": 72.0,
+    "spread": 0.0018
+   },
+   "view": -90.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "05-kitchen-by-the-fridge",
+    "03-living-room-dining-corner",
+    "02-living-room",
+    "06-living-room-by-the-door",
+    "01-living-room-by-the-window"
+   ]
+  },
+  {
+   "id": "05-kitchen-by-the-fridge",
+   "label": "Kitchen, by the fridge",
+   "source": "IMG_20270110_113123_00_006.jpg",
+   "position": [
+    4.35,
+    6.5499,
+    1.4999
+   ],
+   "heading": -100.002,
+   "stop": {
+    "from": 77.7,
+    "to": 89.6,
+    "spread": 0.0019
+   },
+   "view": -175.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "04-kitchen",
+    "03-living-room-dining-corner"
+   ]
+  },
+  {
+   "id": "06-living-room-by-the-door",
+   "label": "Living room, by the door",
+   "source": "IMG_20270110_113146_00_004.jpg",
+   "position": [
+    4.9002,
+    2.4501,
+    1.4999
+   ],
+   "heading": -174.997,
+   "stop": {
+    "from": 101.7,
+    "to": 113.6,
+    "spread": 0.0019
+   },
+   "view": -160.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "02-living-room",
+    "07-hallway",
+    "01-living-room-by-the-window",
+    "03-living-room-dining-corner",
+    "04-kitchen"
+   ]
+  },
+  {
+   "id": "07-hallway",
+   "label": "Hallway",
+   "source": "IMG_20270110_113204_00_007.jpg",
+   "position": [
+    6.5998,
+    2.45,
+    1.5
+   ],
+   "heading": 89.999,
+   "stop": {
+    "from": 118.0,
+    "to": 131.1,
+    "spread": 0.0027
+   },
+   "view": 180.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "08-hallway-bathroom-door",
+    "10-hallway-middle",
+    "06-living-room-by-the-door",
+    "11-hallway-bedroom-door",
+    "02-living-room",
+    "01-living-room-by-the-window",
+    "03-living-room-dining-corner",
+    "14-entrance"
+   ]
+  },
+  {
+   "id": "08-hallway-bathroom-door",
+   "label": "Hallway, bathroom door",
+   "source": "IMG_20270110_113221_00_008.jpg",
+   "position": [
+    6.6001,
+    1.4001,
+    1.4999
+   ],
+   "heading": -89.995,
+   "stop": {
+    "from": 135.8,
+    "to": 147.7,
+    "spread": 0.0017
+   },
+   "view": 105.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "07-hallway",
+    "09-bathroom",
+    "10-hallway-middle",
+    "11-hallway-bedroom-door",
+    "14-entrance"
+   ]
+  },
+  {
+   "id": "09-bathroom",
+   "label": "Bathroom",
+   "source": "IMG_20270110_113238_00_009.jpg",
+   "position": [
+    8.4499,
+    1.3499,
+    1.4999
+   ],
+   "heading": -0.006,
+   "stop": {
+    "from": 153.5,
+    "to": 165.4,
+    "spread": 0.002
+   },
+   "view": -30.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "08-hallway-bathroom-door"
+   ]
+  },
+  {
+   "id": "10-hallway-middle",
+   "label": "Hallway, middle",
+   "source": "IMG_20270110_113259_00_010.jpg",
+   "position": [
+    6.6002,
+    3.9002,
+    1.5001
+   ],
+   "heading": 119.999,
+   "stop": {
+    "from": 174.6,
+    "to": 186.5,
+    "spread": 0.0019
+   },
+   "view": 105.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "07-hallway",
+    "11-hallway-bedroom-door",
+    "08-hallway-bathroom-door",
+    "14-entrance"
+   ]
+  },
+  {
+   "id": "11-hallway-bedroom-door",
+   "label": "Hallway, bedroom door",
+   "source": "IMG_20270110_113317_00_011.jpg",
+   "position": [
+    6.6002,
+    5.45,
+    1.5
+   ],
+   "heading": 135.002,
+   "stop": {
+    "from": 191.9,
+    "to": 203.8,
+    "spread": 0.002
+   },
+   "view": 0.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "10-hallway-middle",
+    "14-entrance",
+    "12-bedroom",
+    "13-bedroom-by-the-window",
+    "07-hallway",
+    "08-hallway-bathroom-door"
+   ]
+  },
+  {
+   "id": "12-bedroom",
+   "label": "Bedroom",
+   "source": "IMG_20270110_113334_00_012.jpg",
+   "position": [
+    8.2001,
+    5.1997,
+    1.4998
+   ],
+   "heading": -140.0,
+   "stop": {
+    "from": 209.3,
+    "to": 221.2,
+    "spread": 0.0019
+   },
+   "view": -20.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "13-bedroom-by-the-window",
+    "11-hallway-bedroom-door"
+   ]
+  },
+  {
+   "id": "13-bedroom-by-the-window",
+   "label": "Bedroom, by the window",
+   "source": "IMG_20270110_113351_00_013.jpg",
+   "position": [
+    8.9999,
+    4.4003,
+    1.5002
+   ],
+   "heading": -50.006,
+   "stop": {
+    "from": 226.0,
+    "to": 237.9,
+    "spread": 0.0018
+   },
+   "view": 70.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "12-bedroom",
+    "11-hallway-bedroom-door"
+   ]
+  },
+  {
+   "id": "14-entrance",
+   "label": "Entrance",
+   "source": "IMG_20270110_113412_00_014.jpg",
+   "position": [
+    6.6001,
+    7.0,
+    1.5
+   ],
+   "heading": 0.0,
+   "stop": {
+    "from": 247.0,
+    "to": 258.9,
+    "spread": 0.0018
+   },
+   "view": -60.0,
+   "depth": {
+    "file": "depth.png",
+    "width": 1024,
+    "height": 512,
+    "unit": 0.001
+   },
+   "thumb": "thumb.jpg",
+   "tiles": {
+    "preview": 512,
+    "levels": [
+     {
+      "faceSize": 1024,
+      "tiles": 1
+     }
+    ],
+    "format": "webp",
+    "sourceWidth": 4096,
+    "sourceHeight": 2048
+   },
+   "links": [
+    "11-hallway-bedroom-door",
+    "10-hallway-middle",
+    "07-hallway",
+    "08-hallway-bathroom-door"
+   ]
+  }
+ ],
+ "floorplan": {
+  "image": "floorplan.png",
+  "width": 458,
+  "height": 385,
+  "metresPerPixel": 0.025,
+  "origin": [
+   -0.6265875101089478,
+   8.799369812011719
+  ],
+  "floor": "floor.png"
+ },
+ "model": {
+  "file": "model.png",
+  "texture": "model.jpg",
+  "vertices": 196380,
+  "triangles": 299999,
+  "bounds": [
+   [
+    -0.0113,
+    -0.23,
+    -0.025
+   ],
+   [
+    10.2519,
+    8.2062,
+    2.817
+   ]
+  ],
+  "width": 2048,
+  "height": 824,
+  "textureSize": 4096
+ },
+ "cloud": null,
+ "build": {
+  "matchedBy": "marks",
+  "clockOffset": null,
+  "stopsFound": 14,
+  "photosGiven": 14,
+  "photosPlaced": 14,
+  "stopsWithoutPhoto": 0,
+  "rig": "simulated rig",
+  "seconds": 996.1
+ }
+}

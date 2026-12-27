@@ -1,0 +1,118 @@
+{
+ "format": "mantis-notes",
+ "version": 1,
+ "details": {
+  "title": "Garden City apartment",
+  "subtitle": "Two rooms, 80 m\u00b2, on a high floor. Sample data made by computer."
+ },
+ "start": {
+  "pano": "02-living-room",
+  "yaw": 128.0,
+  "pitch": -4.0
+ },
+ "places": {},
+ "notes": [
+  {
+   "id": "n-window",
+   "pano": "01-living-room-by-the-window",
+   "position": [
+    2.8,
+    0.03,
+    1.55
+   ],
+   "title": "South-facing window",
+   "text": "3.2 m wide, with sun from late morning.",
+   "link": ""
+  },
+  {
+   "id": "n-tv",
+   "pano": "02-living-room",
+   "position": [
+    5.88,
+    1.05,
+    1.12
+   ],
+   "title": "TV point",
+   "text": "Power and aerial sockets are behind the screen.",
+   "link": ""
+  },
+  {
+   "id": "n-hob",
+   "pano": "05-kitchen-by-the-fridge",
+   "position": [
+    4.05,
+    7.7,
+    0.95
+   ],
+   "title": "Induction hob",
+   "text": "Four zones, with an extractor above.",
+   "link": ""
+  },
+  {
+   "id": "n-fridge",
+   "pano": "05-kitchen-by-the-fridge",
+   "position": [
+    5.46,
+    7.27,
+    1.3
+   ],
+   "title": "Fridge freezer",
+   "text": "Stays with the apartment.",
+   "link": ""
+  },
+  {
+   "id": "n-shower",
+   "pano": "09-bathroom",
+   "position": [
+    8.2,
+    2.03,
+    1.35
+   ],
+   "title": "Walk-in shower",
+   "text": "Rain head behind a frameless glass screen.",
+   "link": ""
+  },
+  {
+   "id": "n-wardrobe",
+   "pano": "12-bedroom",
+   "position": [
+    8.35,
+    3.7,
+    1.5
+   ],
+   "title": "Built-in wardrobe",
+   "text": "Three doors, full height.",
+   "link": ""
+  }
+ ],
+ "measures": [
+  {
+   "id": "m-opening",
+   "pano": "02-living-room",
+   "a": [
+    2.0,
+    4.94,
+    1.0
+   ],
+   "b": [
+    3.4,
+    4.94,
+    1.0
+   ]
+  },
+  {
+   "id": "m-wardrobe",
+   "pano": "12-bedroom",
+   "a": [
+    7.3,
+    3.68,
+    1.0
+   ],
+   "b": [
+    9.4,
+    3.68,
+    1.0
+   ]
+  }
+ ]
+}
