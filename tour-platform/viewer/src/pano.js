@@ -212,11 +212,11 @@ export class PanoLayer {
 
   _source(path, tile, li) {
     const level = this.levels[li];
-    const ends = level?.packed?.[tile.face];
-    if (!ends) return { url: this.url + path };
-    // many tiles in one file: `ends` says where each one stops
+    const edges = level?.packed?.[tile.face];
+    if (!edges) return { url: this.url + path };
+    // many tiles in one file: each one runs from one edge to the next
     const i = tile.row * level.tiles + tile.col;
-    return { url: `${this.url}l${level.faceSize}/${tile.face}.pack`, range: [i ? ends[i - 1] : 0, ends[i]] };
+    return { url: `${this.url}l${level.faceSize}/${tile.face}.pack`, range: [edges[i], edges[i + 1]] };
   }
 
   async _load(path, tile, li) {

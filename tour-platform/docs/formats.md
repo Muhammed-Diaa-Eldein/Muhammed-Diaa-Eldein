@@ -175,7 +175,8 @@ reads the tour, needs only `heading`.
 `levels[]` has `faceSize` and `tiles` (how many per side). After
 `python -m mantis_tour.pack` a level also has `packed`: the tiles of a face then sit
 one after another, row by row, in `l<size>/<face>.pack`, and `packed.<face>` lists
-the byte where each one ends.
+the byte where the first one starts and then where each one ends. The file begins
+with the 8 bytes `MANTIS1` and a new line, so that no host takes it for a picture.
 
 The viewer shows the small `preview` faces at once, then one 1024 picture for
 each face on screen, then only the 512 tiles that are on screen at the size

@@ -96,10 +96,10 @@ def test_packed_copy_holds_the_same_tiles(tmp_path):
     folder = f"panos/01-a/l{level['faceSize']}"
     n = level["tiles"]
     for face in FACES:
-        ends = level["packed"][face]
+        edges = level["packed"][face]
         data = (tmp_path / "packed" / folder / f"{face}.pack").read_bytes()
-        assert len(ends) == n * n and ends[-1] == len(data)
-        for i, (a, b) in enumerate(zip([0] + ends, ends)):
+        assert len(edges) == n * n + 1 and edges[-1] == len(data) and data[:4] != b"RIFF"
+        for i, (a, b) in enumerate(zip(edges, edges[1:])):
             assert data[a:b] == (tour / folder / f"{face}_{i // n}_{i % n}.webp").read_bytes()
     assert "packed" not in got["panos"][0]["tiles"]["levels"][0]                    # one tile a face: nothing to gather
     assert (tmp_path / "packed" / "panos" / "01-a" / "l1024" / "f_0_0.webp").exists()
