@@ -61,17 +61,19 @@ SAMPLE_NOTES = {
     "start": {"pano": "02-living-room", "yaw": 128.0, "pitch": -4.0},
     "places": {},
     "notes": [
-        {"id": "n-window", "pano": "01-living-room-by-the-window", "position": [2.8, 0.03, 1.55],
+        {"id": "n-window", "pano": "01-living-room-by-the-window", "position": [2.8, 0.03, 1.55], "normal": [0, 1, 0],
          "title": "South-facing window", "text": "3.2 m wide, with sun from late morning.", "link": ""},
-        {"id": "n-tv", "pano": "02-living-room", "position": [5.88, 1.05, 1.12],
+        {"id": "n-tv", "pano": "02-living-room", "position": [5.88, 1.05, 1.12], "normal": [-1, 0, 0],
          "title": "TV point", "text": "Power and aerial sockets are behind the screen.", "link": ""},
-        {"id": "n-hob", "pano": "05-kitchen-by-the-fridge", "position": [4.05, 7.7, 0.95],
+        {"id": "n-chart", "pano": "02-living-room", "position": [3.97, 4.93, 1.86], "normal": [0, -1, 0],
+         "title": "Sharpness chart", "text": "Zoom in and read the lines. The number is the letter height in millimetres.", "link": ""},
+        {"id": "n-hob", "pano": "05-kitchen-by-the-fridge", "position": [4.05, 7.7, 0.95], "normal": [0, 0, 1],
          "title": "Induction hob", "text": "Four zones, with an extractor above.", "link": ""},
-        {"id": "n-fridge", "pano": "05-kitchen-by-the-fridge", "position": [5.46, 7.27, 1.3],
+        {"id": "n-fridge", "pano": "05-kitchen-by-the-fridge", "position": [5.46, 7.27, 1.3], "normal": [-1, 0, 0],
          "title": "Fridge freezer", "text": "Stays with the apartment.", "link": ""},
         {"id": "n-shower", "pano": "09-bathroom", "position": [8.2, 2.03, 1.35],
          "title": "Walk-in shower", "text": "Rain head behind a frameless glass screen.", "link": ""},
-        {"id": "n-wardrobe", "pano": "12-bedroom", "position": [8.35, 3.7, 1.5],
+        {"id": "n-wardrobe", "pano": "12-bedroom", "position": [8.35, 3.7, 1.5], "normal": [0, 1, 0],
          "title": "Built-in wardrobe", "text": "Three doors, full height.", "link": ""},
     ],
     "measures": [
@@ -244,6 +246,57 @@ class Builder:
         b.inputs["Roughness"].default_value = 0.7
         m["lidar_color"] = list(colors[0])
         return m
+
+    def sharpness_chart(self, lo, hi, y):
+        """A printed chart on a wall facing -y: lines of text, each smaller than the one above.
+
+        It shows how much detail of a photo really reaches the screen. The number at the start
+        of each line is the height of its capital letters in millimetres.
+        """
+        import tempfile
+
+        import bmesh
+        from PIL import Image, ImageDraw, ImageFont
+        bpy = self.bpy
+        px = 3000                                            # dots per metre of print
+        w, h = round((hi[0] - lo[0]) * px), round((hi[1] - lo[1]) * px)
+        im = Image.new("RGB", (w, h), (247, 246, 241))
+        g = ImageDraw.Draw(im)
+        words = ["MANTIS", "GARDEN CITY", "SUNLIT ROOMS", "WALK RIGHT IN TODAY", "EVERY DETAIL STAYS SHARP",
+                 "ZOOM IN UNTIL YOU CAN READ THIS", "THIS LINE NEEDS THE FULL SIZE PHOTO",
+                 "ONLY THE SHARPEST TILES SHOW THIS LINE CLEARLY"]
+        top = 0.05 * px
+        for mm, text in zip((45, 30, 22, 16, 12, 9, 7, 5), words):
+            font = ImageFont.truetype("DejaVuSans-Bold.ttf", round(mm / 1000 * px / 0.729))   # capitals are 0.729 em
+            g.text((0.04 * px, top + mm / 1000 * px), f"{mm}  {text}", font=font, fill=(22, 26, 24), anchor="ls")
+            top += mm / 1000 * px + 0.022 * px
+        for i, mm in enumerate((8, 6, 4, 3, 2)):             # stripes of that width, black and white
+            x0 = (0.04 + i * 0.1) * px
+            k, step = 0, mm / 1000 * px
+            while (k + 1) * step < 0.08 * px:
+                if k % 2 == 0:
+                    g.rectangle((x0 + k * step, h - 0.15 * px, x0 + (k + 1) * step - 1, h - 0.05 * px), fill=(22, 26, 24))
+                k += 1
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            im.save(f, "PNG")
+        picture = bpy.data.images.load(f.name)
+        picture.pack()
+        Path(f.name).unlink()
+        m, nt, bsdf = self._principled("chart")
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = picture
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        bsdf.inputs["Roughness"].default_value = 0.8
+        m["lidar_color"] = [0.85, 0.85, 0.82]
+        bm = bmesh.new()
+        uv = bm.loops.layers.uv.new("uv")
+        corners = [(lo[0], lo[1], 0, 0), (hi[0], lo[1], 1, 0), (hi[0], hi[1], 1, 1), (lo[0], hi[1], 0, 1)]
+        face = bm.faces.new([bm.verts.new((x, y, z)) for x, z, _u, _v in corners])
+        for loop, (_x, _z, u, v) in zip(face.loops, corners):
+            loop[uv].uv = (u, v)
+        self._obj("chart", bm, m)
+        self.box("chart_back", (lo[0] - 0.012, y + 0.002, lo[1] - 0.012), (hi[0] + 0.012, y + 0.015, hi[1] + 0.012),
+                 self.mats["black"], 0)
 
     def glass(self):
         if "glass" in self.mats:
@@ -637,6 +690,7 @@ def build_scene():
     b.chair(4.45, 4.78, -90, chair_f, black)
     b.chair(5.15, 4.78, -90, chair_f, black)
     b.cyl("table_vase", (4.8, 4.15), 0.76, 0.98, 0.045, ceramic, r_top=0.03)
+    b.sharpness_chart((3.62, 1.1), (4.32, 1.8), 4.93)
     b.cyl("pendant_cord", (4.8, 4.15), 1.78, H, 0.004, black, segments=8)
     b.cyl("pendant", (4.8, 4.15), 1.5, 1.78, 0.2, b.mat("pendant", (0.06, 0.06, 0.06), 0.4), r_top=0.03)
     b.cyl("pendant_glow", (4.8, 4.15), 1.5, 1.505, 0.185, b.mat("pendant_glow", (1, 1, 1), emit=(1, 0.82, 0.6),
@@ -850,6 +904,9 @@ def setup_render(b, width, samples):
     try:
         c.denoiser = "OPENIMAGEDENOISE"
         c.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+        if width > 8192:                # cleaning a 120-megapixel picture is most of the work; this halves it
+            c.denoising_prefilter = "FAST"
+            c.denoising_quality = "BALANCED"
     except Exception:
         pass
     c.max_bounces = 5
@@ -889,12 +946,47 @@ def setup_render(b, width, samples):
     return ob
 
 
-def render_pano(b, cam, position, heading_deg, path):
-    """heading: where the centre of the photo looks, degrees CCW from +x."""
+def render_pano(b, cam, position, heading_deg, path, *, strip=2600, overlap=24):
+    """heading: where the centre of the photo looks, degrees CCW from +x.
+
+    A full-size photo (15520 x 7760) does not fit in memory in one go, so wide photos are
+    rendered in upright strips that overlap a little and are blended together.
+    """
     cam.location = position
     cam.rotation_euler = (math.radians(90), 0, math.radians(heading_deg - 90))
-    b.scene.render.filepath = str(path)
-    b.bpy.ops.render.render(write_still=True)
+    r = b.scene.render
+    width, height = r.resolution_x, r.resolution_y
+    if width <= 8192:
+        r.filepath = str(path)
+        b.bpy.ops.render.render(write_still=True)
+        return
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    path = Path(path)
+    full = np.zeros((height, width, 3), np.uint8)
+    r.use_border = r.use_crop_to_border = True
+    r.use_persistent_data = True
+    r.border_min_y, r.border_max_y = 0.0, 1.0
+    fmt, r.image_settings.file_format = r.image_settings.file_format, "PNG"
+    part = path.with_suffix(".strip.png")
+    for x0 in range(0, width, strip):
+        left, right = max(0, x0 - overlap), min(width, x0 + strip)
+        r.border_min_x, r.border_max_x = left / width, right / width
+        r.filepath = str(part)
+        b.bpy.ops.render.render(write_still=True)
+        got = np.asarray(Image.open(part).convert("RGB"))
+        if got.shape[1] != right - left:
+            raise RuntimeError(f"strip is {got.shape[1]} pixels wide, expected {right - left}")
+        if left < x0:
+            n = x0 - left
+            k = np.linspace(0, 1, n, dtype=np.float32)[None, :, None]
+            full[:, left:x0] = (full[:, left:x0] * (1 - k) + got[:, :n] * k + 0.5).astype(np.uint8)
+            got = got[:, n:]
+        full[:, x0:right] = got
+    part.unlink()
+    r.use_border = r.use_crop_to_border = False
+    r.image_settings.file_format = fmt
+    Image.fromarray(full).save(path, "JPEG", quality=95, subsampling=0)
 
 
 # --------------------------------------------------------------------- lidar
@@ -1053,7 +1145,7 @@ def make_job(out_dir, *, width=4096, samples=24, seed=7, only=None, skip_render=
         write_ply(out / "cloud.ply", cloud)
         log(f"lidar: {len(xyz):,} returns, {len(cloud):,} kept  ({time.time() - t1:.0f} s)")
 
-    todo = [i for i in range(len(truth)) if only is None or i in only]
+    todo = list(range(len(truth))) if only is None else [i for i in only if i < len(truth)]
     for i in todo:
         p = truth[i]
         dpath = out / "truth" / f"depth_{i + 1:03d}.npy"
@@ -1077,10 +1169,10 @@ def main(argv=None):
     ap.add_argument("out", help="job folder to write")
     ap.add_argument("--width", type=int, default=4096, help="width of each 360 photo in pixels")
     ap.add_argument("--samples", type=int, default=24, help="render quality (light samples per pixel)")
-    ap.add_argument("--only", type=int, nargs="*", default=None, help="render only these stops (1-based)")
+    ap.add_argument("--only", type=int, nargs="*", default=None, help="render only these stops, in this order (1-based)")
     ap.add_argument("--skip-render", action="store_true", help="everything except the photos")
     args = ap.parse_args(argv)
-    only = None if args.only is None else {i - 1 for i in args.only}
+    only = None if args.only is None else [i - 1 for i in args.only]
     make_job(args.out, width=args.width, samples=args.samples, only=only, skip_render=args.skip_render)
     print(f"Sample job written to {args.out}")
 

@@ -66,23 +66,53 @@ def _sample(src: np.ndarray, px: np.ndarray, py: np.ndarray) -> np.ndarray:
     return top * (1 - fy) + bottom * fy
 
 
-def _render(src: np.ndarray, face: str, face_size: int, col0: int, row0: int, size: int) -> Image.Image:
+def _render(src: np.ndarray, face: str, face_size: int, col0: int, row0: int, size: int,
+            turn: np.ndarray | None = None) -> Image.Image:
     cols = (np.arange(col0, col0 + size, dtype=np.float32) + 0.5) / face_size * 2 - 1
     rows = (np.arange(row0, row0 + size, dtype=np.float32) + 0.5) / face_size * 2 - 1
     a, b = np.meshgrid(cols, rows)
     x, y, z = face_direction(face, a, b)
+    if turn is not None:
+        x, y, z = (turn[i, 0] * x + turn[i, 1] * y + turn[i, 2] * z for i in range(3))
     px, py = direction_to_equirect(x, y, z, src.shape[1], src.shape[0])
     out = _sample(src, px, py)
     return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8), "RGB")
 
 
 def choose_levels(width: int) -> list[int]:
-    """Cube face sizes worth making for a photo `width` pixels wide."""
-    native = width / 4.0                 # one face covers a quarter turn
-    levels = [1024]
-    while levels[-1] * 2 <= native * 1.45:
-        levels.append(levels[-1] * 2)
+    """Cube face sizes worth making for a photo `width` pixels wide.
+
+    The sharpest level keeps every pixel of the photo. A cube face is thinnest in its middle,
+    where `size` pixels cover 2 radians of view; the photo has width / 2 pi pixels per radian.
+    So the face must be width / pi pixels: 5120 for a 15520-pixel photo, 4096 for 11904.
+    Each level below is half as large, down to one whole picture per face.
+    """
+    top = max(WHOLE_FACE, int(np.ceil(width / np.pi / TILE)) * TILE)
+    levels = [WHOLE_FACE]
+    size = top
+    while size > WHOLE_FACE * 1.2:
+        levels.insert(1, size)
+        size = int(np.ceil(size / 2 / TILE)) * TILE
     return levels
+
+
+def level_photo(photo: str | Path, turn: np.ndarray, out: str | Path, *, width: int = 8192) -> Path:
+    """An upright copy of a photo taken with the camera leaning. See `Rig.photo_turn`."""
+    with Image.open(photo) as im:
+        full = im.convert("RGB")
+    width = min(width, full.size[0])
+    src = np.asarray(full.resize((width, width // 2), Image.LANCZOS) if width < full.size[0] else full, np.uint8)
+    done = np.empty_like(src)
+    theta = (0.5 - (np.arange(width, dtype=np.float32) + 0.5) / width) * 2 * np.pi
+    for top in range(0, width // 2, 256):
+        rows = np.arange(top, min(top + 256, width // 2), dtype=np.float32)
+        phi = ((0.5 - (rows + 0.5) / (width // 2)) * np.pi)[:, None]
+        d = np.stack([np.cos(phi) * np.cos(theta), np.cos(phi) * np.sin(theta),
+                      np.broadcast_to(np.sin(phi), (len(rows), width))], axis=-1) @ np.asarray(turn, np.float32).T
+        px, py = direction_to_equirect(d[..., 0], d[..., 1], d[..., 2], width, width // 2)
+        done[top:top + len(rows)] = np.clip(_sample(src, px, py) + 0.5, 0, 255).astype(np.uint8)
+    Image.fromarray(done, "RGB").save(out, quality=95)
+    return Path(out)
 
 
 def tiles_per_side(face_size: int) -> int:
@@ -97,8 +127,11 @@ def _save(image: Image.Image, path: Path, fmt: str, quality: int) -> None:
 
 
 def make_tiles(photo: str | Path, out_dir: str | Path, *, quality: int | None = None,
-               levels: list[int] | None = None, fmt: str = "webp") -> dict:
+               levels: list[int] | None = None, fmt: str = "webp", turn: np.ndarray | None = None) -> dict:
     """Write the tile pyramid for one photo. Returns what the viewer needs to know.
+
+    `turn` straightens a photo that was taken with the camera leaning (see `Rig.photo_turn`),
+    so the viewer only ever deals with upright photos.
 
     `fmt` is "webp" (about a third smaller for the same look) or "jpg".
     """
@@ -117,14 +150,14 @@ def make_tiles(photo: str | Path, out_dir: str | Path, *, quality: int | None = 
 
     def source_for(face_size: int) -> np.ndarray:
         # shrink first so each output pixel averages the source instead of skipping it
-        target_w = min(width, face_size * 4)
+        target_w = min(width, round(face_size * np.pi) // 2 * 2)
         img = full if target_w == width else full.resize((target_w, target_w // 2), Image.LANCZOS)
         return np.asarray(img, dtype=np.uint8)
 
     (out_dir / "preview").mkdir(parents=True, exist_ok=True)
     src = source_for(PREVIEW)
     for face in FACES:
-        _save(_render(src, face, PREVIEW, 0, 0, PREVIEW), out_dir / "preview" / f"{face}.{fmt}", fmt, quality - 6)
+        _save(_render(src, face, PREVIEW, 0, 0, PREVIEW, turn), out_dir / "preview" / f"{face}.{fmt}", fmt, quality - 6)
 
     level_info = []
     for face_size in levels:
@@ -136,7 +169,7 @@ def make_tiles(photo: str | Path, out_dir: str | Path, *, quality: int | None = 
         for face in FACES:
             for row in range(n):
                 for col in range(n):
-                    _save(_render(src, face, face_size, col * size, row * size, size),
+                    _save(_render(src, face, face_size, col * size, row * size, size, turn),
                           folder / f"{face}_{row}_{col}.{fmt}", fmt, quality)
         level_info.append({"faceSize": face_size, "tiles": n})
     return {"preview": PREVIEW, "levels": level_info, "format": fmt,

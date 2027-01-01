@@ -224,19 +224,23 @@ def depth_from_cloud(xyz: np.ndarray, position, heading_deg: float, *, width: in
     return out.astype(np.float32)
 
 
-def write_depth_png(path: str | Path, depth: np.ndarray) -> dict:
-    """Save as a PNG any browser can read: millimetres, high byte in red, low byte in green."""
-    mm = np.clip(np.round(depth * 1000.0), 0, 65535).astype(np.uint16)
-    rgb = np.zeros((*mm.shape, 3), np.uint8)
-    rgb[..., 0] = mm >> 8
-    rgb[..., 1] = mm & 255
+DEPTH_UNIT = 0.002       # metres per step: finer than any scanner measures, and a quarter smaller than 1 mm steps
+
+
+def write_depth_png(path: str | Path, depth: np.ndarray, unit: float = DEPTH_UNIT) -> dict:
+    """Save as a PNG any browser or Java program can read: steps of `unit`, high byte in red, low byte in green."""
+    steps = np.clip(np.round(depth / unit), 0, 65535).astype(np.uint16)
+    rgb = np.zeros((*steps.shape, 3), np.uint8)
+    rgb[..., 0] = steps >> 8
+    rgb[..., 1] = steps & 255
     Image.fromarray(rgb, "RGB").save(path, optimize=True)
-    return {"file": Path(path).name, "width": int(mm.shape[1]), "height": int(mm.shape[0]), "unit": 0.001}
+    return {"file": Path(path).name, "width": int(steps.shape[1]), "height": int(steps.shape[0]), "unit": unit}
 
 
-def read_depth_png(path: str | Path) -> np.ndarray:
+def read_depth_png(path: str | Path, unit: float = DEPTH_UNIT) -> np.ndarray:
+    """`unit` is the one written in tour.json for this picture."""
     rgb = np.asarray(Image.open(path).convert("RGB"), dtype=np.uint16)
-    return ((rgb[..., 0] << 8) | rgb[..., 1]).astype(np.float32) / 1000.0
+    return ((rgb[..., 0] << 8) | rgb[..., 1]).astype(np.float32) * unit
 
 
 def open_view(depth: np.ndarray, heading_deg: float, photo: Image.Image | None = None) -> float:

@@ -1,0 +1,20 @@
+/* The self-check panel, only loaded with ?test. */
+.sc{position:fixed;z-index:60;top:12px;right:12px;width:min(330px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;
+ background:#fff;color:#16201b;border-radius:12px;box-shadow:0 8px 40px rgb(0 0 0/.35);font-size:14px;line-height:1.45}
+.sc[data-small] .sc-body{display:none}
+.sc header{display:flex;align-items:center;gap:8px;padding:12px 14px}
+.sc header b{flex:1;font-weight:600}
+.sc button{font:inherit;border-radius:8px;border:1px solid #b9c4bd;background:#fff;color:inherit;padding:7px 12px;cursor:pointer}
+.sc button.go{background:#1f5c3d;border-color:#1f5c3d;color:#fff;width:100%;padding:11px}
+.sc button:disabled{opacity:.55;cursor:default}
+.sc button:focus-visible{outline:3px solid #8cc63f;outline-offset:2px}
+.sc-body{padding:0 14px 14px}
+.sc dl{display:grid;grid-template-columns:1fr auto;gap:3px 12px;margin:0 0 12px}
+.sc dt{color:#4d5b53}.sc dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.sc ol{list-style:none;margin:12px 0 0;padding:0}
+.sc li{padding:8px 0;border-top:1px solid #e3e8e5}
+.sc li b{display:block;font-weight:600}
+.sc li[data-ok="yes"] b::before{content:"✓ ";color:#1f7a48}
+.sc li[data-ok="no"] b::before{content:"✕ ";color:#b3261e}
+.sc li[data-ok="note"] b::before{content:"• ";color:#8a5a00}
+.sc .sum{font-weight:600;margin:12px 0 0}

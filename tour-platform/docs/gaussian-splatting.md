@@ -393,7 +393,7 @@ opens `splat.html?tour=<same tour value>#<current photo id>`.
 python -m mantis_tour.splat from-model <tour> [--compact]
 ```
 
-makes a splat from the tour's surface model (`model.bin` and `model.jpg`): one small flat Gaussian
+makes a splat from the tour's surface model (`model.bin` and `model.webp`): one small flat Gaussian
 every 2 cm of surface, lying in the surface, coloured from the model's texture. On the sample
 apartment that is 1,170,682 Gaussians, 79.6 MB as PLY and 10.2 MB as SPZ, in about 3 seconds.
 

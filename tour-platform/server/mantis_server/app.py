@@ -11,7 +11,9 @@ import html
 import json
 import re
 import shutil
+import stat
 import time
+import zlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,14 +23,15 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
-from starlette.staticfiles import StaticFiles
+from starlette.staticfiles import NotModifiedResponse, StaticFiles
 
 from . import __version__
 from .annotations import AnnotationStore, BadAnnotations, Conflict
 from .auth import MIN_PASSWORD, LoginBrake, Signer, hash_password, new_password, verify_password, waste_time
-from .builds import BuildQueue, tail
+from .builds import BuildQueue, read_build, tail
 from .config import Settings
 from .db import Database, clean_email
 from .names import BadName, inside, safe_name, safe_relpath
@@ -42,6 +45,8 @@ PHOTO_TYPES = (".jpg", ".jpeg", ".png")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 SHA_ON_HEAD_BYTES = 64 * 1024 * 1024
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
+_BUILD_ID = re.compile(r"[0-9a-f]{12}")
+FOR_GOOD = "public, max-age=31536000, immutable"      # tours are open to anyone with the link, so `public`
 
 PAGE_HEADERS = {
     "Cache-Control": "no-cache",
@@ -81,6 +86,106 @@ class _Headers:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+class _Gzip:
+    """Sends text (pages, scripts, styles, JSON) compressed to browsers that can read it.
+
+    Pictures, models and the phone app are packed already and pass through untouched. So does
+    every answer that is part of a file (206), and everything that is not a plain GET.
+    """
+
+    KINDS = {"application/json", "application/javascript", "application/manifest+json", "image/svg+xml"}
+    LEAST = 1024                              # under this there is nothing worth saving
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def wanted(accept: str) -> bool:
+        for item in accept.lower().split(","):
+            name, _, weight = item.replace(" ", "").partition(";")
+            if name == "gzip":
+                return not re.fullmatch(r"q=0(\.0*)?", weight)
+        return False
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "GET":
+            return await self.app(scope, receive, send)
+        wanted = self.wanted(Headers(scope=scope).get("accept-encoding", ""))
+        packer = None
+
+        async def send_packed(message):
+            nonlocal packer
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(raw=message.setdefault("headers", []))
+                kind = headers.get("content-type", "").partition(";")[0].strip().lower()
+                if (kind.startswith("text/") or kind in self.KINDS) and message["status"] != 206 \
+                        and "content-encoding" not in headers:
+                    headers.add_vary_header("Accept-Encoding")
+                    if wanted and int(headers.get("content-length", self.LEAST)) >= self.LEAST:
+                        packer = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+                        headers["content-encoding"] = "gzip"
+                        # the length is not known yet, and a piece of the packed file cannot be asked for
+                        for name in ("content-length", "accept-ranges"):
+                            if name in headers:
+                                del headers[name]
+                        etag = headers.get("etag", "")
+                        if etag.startswith('"'):
+                            headers["etag"] = "W/" + etag      # same content, not the same bytes
+            elif packer and message["type"] == "http.response.body":
+                more = message.get("more_body", False)
+                body = packer.compress(message.get("body", b"")) + (b"" if more else packer.flush())
+                if more and not body:
+                    return
+                message = {**message, "body": body}
+            await send(message)
+
+        await self.app(scope, receive, send_packed)
+
+
+class _AskFirst(StaticFiles):
+    """Files that keep their name when they change: the browser asks each time whether they have."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+class _BuildFile(FileResponse):
+    """A file of one build, chosen by address.
+
+    A rebuild can be published between choosing the file and opening it, and then the same path
+    leads to another build's file. So nothing is sent until the file is open. If the folder has
+    been swapped by then, the file is chosen again, from where the build is now.
+    """
+
+    still_there = staticmethod(lambda: True)
+    choose_again = None
+
+    async def __call__(self, scope, receive, send):
+        start, sent = None, False
+
+        async def send_checked(message):
+            nonlocal start, sent
+            if message["type"] == "http.response.start":
+                start = message
+                return
+            if not sent:
+                if not self.still_there():
+                    raise FileNotFoundError(self.path)
+                sent = True
+                await send(start)
+            await send(message)
+
+        try:
+            await super().__call__(scope, receive, send_checked)
+        except FileNotFoundError:
+            if sent:
+                raise
+            response = await run_in_threadpool(self.choose_again)
+            await response(scope, receive, send)
 
 
 async def json_body(request: Request, limit: int = 64 * 1024) -> dict:
@@ -134,6 +239,7 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="Mantis Tours server", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(_Headers)
+    app.add_middleware(_Gzip)
     app.state.settings, app.state.db, app.state.queue, app.state.notes = settings, db, queue, notes
 
     # ------------------------------------------------------------- errors
@@ -496,31 +602,35 @@ def create_app(settings: Settings) -> FastAPI:
 
     # ----------------------------------------------------------------- tours
 
-    _tours: dict[tuple[str, str], tuple[float, dict]] = {}
+    _tours: dict[tuple[str, str], tuple[tuple, dict]] = {}
 
     def tour_info(client: str, apartment: str) -> dict | None:
         """What the lists and the link preview need from tour.json. None when there is no tour."""
-        tour_file = settings.tours_dir / client / apartment / "tour.json"
+        folder = settings.tours_dir / client / apartment
         try:
-            changed = tour_file.stat().st_mtime
+            now = (folder / "tour.json").stat()
         except OSError:
             _tours.pop((client, apartment), None)
             return None
         cached = _tours.get((client, apartment))
-        if cached and cached[0] == changed:
+        if cached and cached[0] == (now.st_mtime_ns, now.st_size):
             return cached[1]
+        found = read_build(folder)
+        if not found:
+            return None
+        build, raw, file = found
         try:
-            tour = json.loads(tour_file.read_text(encoding="utf-8"))
+            tour = json.loads(raw.decode("utf-8"))
             panos = {p["id"]: p for p in tour.get("panos", [])}
-        except (OSError, ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             return None
         first = panos.get(tour.get("start")) or next(iter(panos.values()), {})
         info = {
             "title": tour.get("title") or apartment, "client_name": tour.get("client") or client,
-            "photos": len(panos), "built": iso(changed),
+            "photos": len(panos), "built": iso(file.st_mtime), "build": build,
             "cover": f"panos/{first['id']}/{first['thumb']}" if first.get("thumb") else None,
         }
-        _tours[(client, apartment)] = (changed, info)
+        _tours[(client, apartment)] = ((file.st_mtime_ns, file.st_size), info)
         return info
 
     def present_tour(client: str, apartment: str, info: dict, *, with_owners: bool) -> dict:
@@ -735,6 +845,7 @@ def create_app(settings: Settings) -> FastAPI:
         page_html = (settings.viewer / "index.html").read_text(encoding="utf-8")
         api = f"/api/tours/{quote(client, safe='')}/{quote(apartment, safe='')}/"
         attrs = f' data-server="{html.escape(api, quote=True)}"' + (" data-mode-switch" if owner_tools else "")
+        attrs += f' data-tour="b/{info["build"]}/"'          # where this build's files are, seen from the page
         page_html = re.sub(r"<html\b([^>]*)>", lambda m: f"<html{m.group(1)}{attrs}>", page_html, count=1)
         # the page is served from /t/<client>/<apartment>/, its scripts and styles live in /viewer/
         page_html = re.sub(r'(\s(?:href|src)=")(?![a-zA-Z][a-zA-Z0-9+.-]*:|/|#)', r"\1/viewer/", page_html)
@@ -779,6 +890,55 @@ def create_app(settings: Settings) -> FastAPI:
         response.headers["Cache-Control"] = "no-cache"
         return response
 
-    app.mount("/app", StaticFiles(directory=PAGES / "assets"), name="app")
-    app.mount("/viewer", StaticFiles(directory=settings.viewer, html=True), name="viewer")
+    def live_build(client: str, apartment: str) -> str | None:
+        info = tour_info(client, apartment)
+        return info["build"] if info else None
+
+    @app.get("/t/{client}/{apartment}/b/{build}/{path:path}", include_in_schema=False)
+    def build_file(client: str, apartment: str, build: str, path: str, request: Request):
+        """A file of one particular build. It never changes, so the browser may keep it for a year."""
+        def refuse(status: int, why: str) -> HTTPException:
+            return HTTPException(status, why, headers={"Cache-Control": "no-store"})
+
+        missing = refuse(404, "There is no such file in this tour.")
+        try:
+            client, apartment, parts = safe_name(client), safe_name(apartment), safe_relpath(path)
+        except BadName:
+            raise missing from None
+        live = settings.tours_dir / client / apartment
+        with queue.swapping:                  # not in the middle of a publish, when neither folder is in its place
+            current = live_build(client, apartment)
+            if not current or not _BUILD_ID.fullmatch(build):
+                raise missing                 # a deleted tour takes its earlier builds with it
+            folder = live if build == current else settings.previous_dir / client / apartment / build
+            try:
+                finished = (folder / "tour.json").stat()
+            except OSError:
+                raise refuse(410, "This tour has been rebuilt. Open it again to see the newest version.") from None
+            owners_file = tuple(p.lower() for p in parts) == ("annotations.json",)
+            try:
+                # what the owner changes is the same for every build, and lives with the newest
+                target = inside(live if owners_file else folder, parts)
+                file = target.stat()
+            except (BadName, OSError, ValueError):
+                raise missing from None
+        if not stat.S_ISREG(file.st_mode):
+            raise missing
+        response = _BuildFile(target, stat_result=file)
+        response.choose_again = lambda: build_file(client, apartment, build, path, request)
+        if folder == live:
+            response.still_there = lambda: (live_build(client, apartment) == build
+                                            and target.stat().st_mtime_ns == file.st_mtime_ns)
+        # tour.json is the last file a build writes. Anything newer was put into the folder afterwards,
+        # by hand or by a copy still in progress, and may change again.
+        if owners_file or file.st_mtime_ns > finished.st_mtime_ns:
+            response.headers["Cache-Control"] = "no-cache"
+        else:
+            response.headers["Cache-Control"] = FOR_GOOD
+        if tours_static.is_not_modified(response.headers, request.headers):
+            return NotModifiedResponse(response.headers)
+        return response
+
+    app.mount("/app", _AskFirst(directory=PAGES / "assets"), name="app")
+    app.mount("/viewer", _AskFirst(directory=settings.viewer, html=True), name="viewer")
     return app

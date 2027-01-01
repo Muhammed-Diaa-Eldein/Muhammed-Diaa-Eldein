@@ -58,7 +58,7 @@ def test_depth_png_round_trip(tmp_path):
     depth = np.linspace(0.2, 30.0, 64 * 32, dtype=np.float32).reshape(32, 64)
     write_depth_png(tmp_path / "d.png", depth)
     back = read_depth_png(tmp_path / "d.png")
-    assert np.abs(back - depth).max() <= 0.0006      # stored in whole millimetres
+    assert np.abs(back - depth).max() <= 0.0011      # stored in steps of 2 mm
 
 
 def test_open_view_faces_the_long_way():
@@ -79,13 +79,13 @@ def built(tmp_path_factory) -> tuple[Path, dict]:
 
 def test_build_writes_depth_thumb_and_view(built):
     out, tour, _ = built
-    assert tour["version"] == 3 and tour["ceilingZ"] > tour["floorZ"] + 2
+    assert tour["version"] == 4 and tour["ceilingZ"] > tour["floorZ"] + 2
     # the surface model and the picture wrapped around it
     assert tour["model"]["triangles"] > 5000
     assert (out / tour["model"]["file"]).exists() and Image.open(out / tour["model"]["texture"]).size == (1024, 1024)
     for pano in tour["panos"]:
         folder = out / "panos" / pano["id"]
-        depth = read_depth_png(folder / pano["depth"]["file"])
+        depth = read_depth_png(folder / pano["depth"]["file"], pano["depth"]["unit"])
         assert depth.shape == (pano["depth"]["height"], pano["depth"]["width"])
         assert 0.1 < depth.min() and depth.max() < 60
         # straight down is the floor, one camera height away
@@ -160,7 +160,14 @@ def test_model_from_a_room(tmp_path):
     from PIL import Image
     info = M.write_model(tmp_path, v2, t2, uv, Image.new("RGB", (512, 512)))
     back = M.read_model(tmp_path, info)
-    assert np.abs(back[0] - v2).max() < 1e-3 and (back[1] == t2).all() and np.abs(back[2] - uv).max() < 1e-4
+    # the corners and triangles come back in another order, so compare the triangles themselves
+    def sheet(v, t, w):
+        return np.concatenate([v[t], w[t]], axis=2).reshape(len(t), 15)
+    assert len(back[1]) == len(t2) and len(back[0]) == len(np.unique(t2))
+    from scipy.spatial import cKDTree
+    was, now = sheet(v2, t2, uv), sheet(*back)
+    gap, which = cKDTree(was).query(now)
+    assert gap.max() < 2e-3 and len(np.unique(which)) == len(t2)     # every triangle once, its corners in the same order
     # two spots in the room see each other; a spot behind the wall does not
     assert not caster.blocked(np.float32([[1, 1.5, 1.4]]), np.float32([[2.5, 1.5, 1.4]]))[0]
     assert caster.blocked(np.float32([[1, 1.5, 1.4]]), np.float32([[5.0, 1.5, 1.4]]))[0]
@@ -203,3 +210,60 @@ def test_reads_pcd_and_e57(tmp_path):
     e57.close()
     got = read_cloud(tmp_path / "cloud.e57")
     assert len(got) == 500 and np.abs(got.xyz - xyz).max() < 1e-4 and np.abs(got.rgb.astype(int) - rgb).max() == 0
+
+
+def test_viewer_unpacks_the_same_model(tmp_path):
+    """The browser's own unpacking code, run in Node, must give exactly what Python reads back."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not shutil.which("node"):
+        pytest.skip("needs Node")
+    from mantis_tour.mesh import read_model, write_model
+    rng = np.random.default_rng(3)
+    n = 60                                              # a bumpy sheet, and a second piece away from it
+    gx, gy = np.meshgrid(np.arange(n), np.arange(n))
+    v = np.stack([gx * 0.1, gy * 0.1, rng.normal(0, 0.02, gx.shape)], -1).reshape(-1, 3)
+    q = (gy[:-1, :-1] * n + gx[:-1, :-1]).ravel()
+    t = np.concatenate([np.stack([q, q + 1, q + n], 1), np.stack([q + 1, q + n + 1, q + n], 1)])
+    v, t = np.concatenate([v, v + [0, 0, 2.5]]), np.concatenate([t, t[::-1] + n * n])
+    uv = rng.random((len(v), 2))
+    info = write_model(tmp_path, v, t, uv, Image.new("RGB", (64, 64)))
+    (tmp_path / "info.json").write_text(json.dumps(info))
+    code = Path(__file__).resolve().parents[2] / "viewer" / "src" / "unpack.js"
+    shutil.copy(code, tmp_path / "unpack.mjs")
+    (tmp_path / "run.mjs").write_text("""
+import fs from 'fs'; import { unpackModel } from './unpack.mjs';
+const raw = fs.readFileSync('model.bin'), info = JSON.parse(fs.readFileSync('info.json'));
+const m = await unpackModel(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length), info);
+fs.writeFileSync('p', m.position); fs.writeFileSync('u', m.uv); fs.writeFileSync('i', m.index);
+""")
+    subprocess.run(["node", "run.mjs"], cwd=tmp_path, check=True, timeout=60)
+    want_v, want_t, want_uv = read_model(tmp_path, info)
+    assert (np.fromfile(tmp_path / "i", "<u4").reshape(-1, 3) == want_t).all()
+    assert np.abs(np.fromfile(tmp_path / "p", "<f4").reshape(-1, 3) - want_v).max() < 1e-5
+    assert np.abs(np.fromfile(tmp_path / "u", "<f4").reshape(-1, 2) - want_uv).max() < 1e-6
+    a, b = np.sort(want_v[want_t].reshape(-1, 9).round(2), 0), np.sort(v[t].reshape(-1, 9).round(2), 0)
+    assert np.abs(a - b).max() < 0.011
+
+
+def test_viewer_reads_the_same_distances(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("needs Node")
+    rng = np.random.default_rng(1)
+    depth = (np.cumsum(rng.normal(0, 0.02, (128, 256)), axis=1) % 9 + 0.3).astype(np.float32)
+    depth[10:20, 30:60] = 0
+    info = write_depth_png(tmp_path / "d.png", depth)
+    shutil.copy(Path(__file__).resolve().parents[2] / "viewer" / "src" / "unpack.js", tmp_path / "unpack.mjs")
+    (tmp_path / "run.mjs").write_text(f"""
+import fs from 'fs'; import {{ unpackDepth }} from './unpack.mjs';
+const raw = fs.readFileSync('d.png');
+const d = await unpackDepth(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length), {info['unit']});
+fs.writeFileSync('d', d.data);
+""")
+    subprocess.run(["node", "run.mjs"], cwd=tmp_path, check=True, timeout=60)
+    got = np.fromfile(tmp_path / "d", "<f4").reshape(128, 256)
+    assert np.abs(got - read_depth_png(tmp_path / "d.png")).max() < 1e-5 and (got[10:20, 30:60] == 0).all()

@@ -8,6 +8,8 @@
 // The face table must stay identical to pipeline/mantis_tour/tiles.py.
 
 import * as THREE from '../vendor/three.module.min.js';
+import { dropTexture, fetchTexture, traffic, upload } from './pictures.js';
+import { unpackDepth, unpackModel } from './unpack.js';
 
 export const FACES = ['f', 'r', 'b', 'l', 'u', 'd'];
 const TAU = Math.PI * 2;
@@ -15,8 +17,9 @@ const TAU = Math.PI * 2;
 // ------------------------------------------------------------ distance picture
 
 export class DepthMap {
-  constructor(pano, width, height, data) {
+  constructor(pano, width, height, data, small) {
     this.pano = pano;
+    this.small = small;                     // the same at half size, for the 3D shapes
     this.width = width;
     this.height = height;
     this.data = data;                       // metres, rows from straight up to straight down
@@ -83,11 +86,21 @@ export class DepthMap {
   }
 
   /** Can this photo see `point`? True unless a surface stands in the way. */
-  sees(point, slack = 0.12) {
+  sees(point, slack = 0.12, share = 0.03) {
     _p1.copy(point).sub(this.origin);
     const d = _p1.length();
     if (d < 1e-3) return true;
-    return this.distance(_p1.divideScalar(d)) >= d - slack - d * 0.03;
+    return this.distance(_p1.divideScalar(d)) >= d - slack - d * share;
+  }
+
+  /**
+   * Can this photo see something fixed to a surface, where `normal` points out of the surface?
+   * The camera must be on the room side, and the spot is tested 6 cm off the surface, so the
+   * surface itself never counts as being in the way. Checked on 58,800 cases: 0.6% shown wrongly.
+   */
+  seesOn(point, normal) {
+    if (_p2.copy(this.origin).sub(point).dot(normal) <= 0) return false;
+    return this.sees(_p2.copy(point).addScaledVector(normal, 0.06), 0.02, 0.01);
   }
 
   /** The whole distance picture as a texture: used to tell what this photo can and cannot see. */
@@ -104,11 +117,7 @@ export class DepthMap {
 
   texture() {
     if (this._texture) return this._texture;
-    const w = this.width >> 1, h = this.height >> 1;         // half size is plenty for the mesh
-    const small = new Float32Array(w * h);
-    for (let j = 0; j < h; j++) {
-      for (let i = 0; i < w; i++) small[j * w + i] = this.data[(j * 2) * this.width + i * 2];
-    }
+    const w = this.width >> 1, h = this.height >> 1, small = this.small;     // half size is plenty for the mesh
     const t = new THREE.DataTexture(small, w, h, THREE.RedFormat, THREE.FloatType);
     t.minFilter = t.magFilter = THREE.NearestFilter;
     t.wrapS = THREE.RepeatWrapping;
@@ -121,27 +130,46 @@ export class DepthMap {
 
 const _p1 = new THREE.Vector3(), _p2 = new THREE.Vector3(), _p3 = new THREE.Vector3(), _p4 = new THREE.Vector3();
 
-export async function loadDepth(tourUrl, pano) {
-  const res = await fetch(`${tourUrl}panos/${pano.id}/${pano.depth.file}`);
-  if (!res.ok) throw new Error(`depth ${res.status}`);
-  const blob = await res.blob();
-  let source;
+// Unpacking runs in a worker. Where a page may not start one, it runs here instead.
+let worker = null, jobs = 0;
+const waiting = new Map();
+
+function ask(kind, buffer, info) {
+  return new Promise((resolve, reject) => {
+    const id = ++jobs;
+    waiting.set(id, { resolve, reject });
+    worker.postMessage({ id, kind, buffer, info }, buffer ? [buffer] : []);
+  });
+}
+
+const workerReady = (async () => {
   try {
-    source = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    worker = new Worker(new URL('./unpack-worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data: { id, result, error } }) => {
+      const job = waiting.get(id);
+      waiting.delete(id);
+      if (error) job.reject(new Error(error)); else job.resolve(result);
+    };
+    const broken = new Promise((_, no) => { worker.onerror = () => no(new Error('no worker')); });
+    return await Promise.race([ask('hello'), broken, new Promise((r) => setTimeout(r, 5000, false))]);
   } catch {
-    source = await createImageBitmap(blob);
+    return false;
   }
-  const canvas = document.createElement('canvas');
-  canvas.width = source.width;
-  canvas.height = source.height;
-  const g = canvas.getContext('2d', { willReadFrequently: true });
-  g.drawImage(source, 0, 0);
-  const px = g.getImageData(0, 0, canvas.width, canvas.height).data;
-  const n = canvas.width * canvas.height;
-  const data = new Float32Array(n);
-  const unit = pano.depth.unit || 0.001;
-  for (let i = 0; i < n; i++) data[i] = (px[i * 4] * 256 + px[i * 4 + 1]) * unit;
-  return new DepthMap(pano, canvas.width, canvas.height, data);
+})();
+
+async function unpack(kind, url, info) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url} ${res.status}`);
+  const buffer = await res.arrayBuffer();
+  traffic.files++;
+  traffic.bytes += buffer.byteLength;
+  if (await workerReady) return ask(kind, buffer, info);
+  return kind === 'model' ? unpackModel(buffer, info) : unpackDepth(buffer, info);
+}
+
+export async function loadDepth(tourUrl, pano) {
+  const { width, height, data, small } = await unpack('depth', `${tourUrl}panos/${pano.id}/${pano.depth.file}`, pano.depth.unit || 0.001);
+  return new DepthMap(pano, width, height, data, small);
 }
 
 // ------------------------------------------------------------------- the mesh
@@ -268,74 +296,22 @@ const FRAGMENT = /* glsl */`
   }
 `;
 
-const loader = new THREE.TextureLoader();
-
-function loadFace(url) {
-  return new Promise((resolve, reject) => {
-    loader.load(url, (t) => {
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.generateMipmaps = true;
-      t.minFilter = THREE.LinearMipmapLinearFilter;
-      t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-      resolve(t);
-    }, undefined, reject);
-  });
-}
-
 // ------------------------------------------------------------- the model
 
-async function pixelsOf(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} ${res.status}`);
-  const blob = await res.blob();
-  let source;
-  try {
-    source = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  } catch {
-    source = await createImageBitmap(blob);
-  }
-  const canvas = document.createElement('canvas');
-  canvas.width = source.width;
-  canvas.height = source.height;
-  const g = canvas.getContext('2d', { willReadFrequently: true });
-  g.drawImage(source, 0, 0);
-  return g.getImageData(0, 0, canvas.width, canvas.height).data;
-}
-
-/**
- * The surface model of the whole scan. Its numbers travel inside a PNG, three bytes per pixel:
- * the corners (x, y, z as 16-bit steps between the bounds), then where each corner sits in the
- * wrapped picture (u, v as 16-bit), then the triangles (three corner numbers each).
- */
+/** The surface model of the whole scan, and the picture wrapped around it. */
 export async function loadModel(tourUrl, info) {
-  const px = await pixelsOf(tourUrl + info.file);
-  const byte = (i) => px[Math.floor(i / 3) * 4 + (i % 3)];
-  const word = (i) => byte(i) | (byte(i + 1) << 8);
-  const n = info.vertices, m = info.triangles;
-  const [lo, hi] = info.bounds;
-  const position = new Float32Array(n * 3);
-  for (let i = 0; i < n * 3; i++) position[i] = lo[i % 3] + (word(i * 2) / 65535) * (hi[i % 3] - lo[i % 3]);
-  const uv = new Float32Array(n * 2);
-  let at = n * 6;
-  for (let i = 0; i < n; i++) {
-    uv[i * 2] = word(at + i * 6) / 65535;
-    uv[i * 2 + 1] = word(at + i * 6 + 2) / 65535;
-  }
-  at = n * 12;
-  const index = new Uint32Array(m * 3);
-  for (let i = 0; i < m * 3; i++) index[i] = byte(at + i * 3) | (byte(at + i * 3 + 1) << 8) | (byte(at + i * 3 + 2) << 16);
+  const [shape, texture] = await Promise.all([
+    unpack('model', tourUrl + info.file, info),
+    fetchTexture(tourUrl + info.texture, { smooth: true, flip: false, priority: 'low' }),
+  ]);
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geometry.setIndex(new THREE.BufferAttribute(index, 1));
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  const texture = await new Promise((resolve, reject) => loader.load(tourUrl + info.texture, resolve, undefined, reject));
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.flipY = false;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  geometry.setAttribute('position', new THREE.BufferAttribute(shape.position, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(shape.uv, 2));
+  geometry.setIndex(new THREE.BufferAttribute(shape.index, 1));
+  geometry.boundingBox = new THREE.Box3(new THREE.Vector3(...shape.lo), new THREE.Vector3(...shape.hi));
+  geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
   texture.anisotropy = 8;
+  await upload(texture);
   return { geometry, texture };
 }
 
@@ -432,7 +408,7 @@ export class Space {
     this.depths = new Map();        // pano id -> Promise<DepthMap>
     this.ready = new Map();         // pano id -> DepthMap, once loaded
     this.faces = new Map();         // "id/level" -> { promise, textures, size, used }
-    this.maxSharp = 5;
+    this.maxSharp = matchMedia('(pointer: coarse)').matches ? 3 : 7;      // about 32 MB of picture memory each
     this.modelReady = null;         // { geometry, texture } once loaded
   }
 
@@ -441,7 +417,8 @@ export class Space {
     if (!info) return Promise.resolve(null);
     if (!this._model) {
       this._model = loadModel(this.tourUrl, info).then((m) => { this.modelReady = m; return m; })
-        .catch((err) => { console.warn('The model could not be loaded:', err); return null; });
+        // the next time it is needed, it is asked for again
+        .catch((err) => { console.warn('The model could not be loaded:', err); this._model = null; return null; });
     }
     return this._model;
   }
@@ -478,7 +455,7 @@ export class Space {
     if (!pano.depth) return Promise.resolve(null);
     if (!this.depths.has(pano.id)) {
       const p = loadDepth(this.tourUrl, pano).then((d) => { this.ready.set(pano.id, d); return d; })
-        .catch(() => null);
+        .catch(() => { this.depths.delete(pano.id); return null; });
       this.depths.set(pano.id, p);
     }
     return this.depths.get(pano.id);
@@ -496,7 +473,14 @@ export class Space {
       const ext = pano.tiles.format || 'jpg';
       const urls = FACES.map((f) => (level === 'preview' ? `${base}preview/${f}.${ext}` : `${base}l1024/${f}_0_0.${ext}`));
       entry = { textures: null, size: level === 'preview' ? pano.tiles.preview : 1024, sharp: level !== 'preview' };
-      entry.promise = Promise.all(urls.map(loadFace)).then((t) => { entry.textures = t; return entry; });
+      entry.promise = Promise.allSettled(urls.map(async (url) => upload(await fetchTexture(url, { smooth: true }))))
+        .then((all) => {
+          const lost = all.find((x) => x.status === 'rejected');
+          if (lost) { for (const x of all) if (x.value) dropTexture(x.value); throw lost.reason; }
+          entry.textures = all.map((x) => x.value);
+          return entry;
+        });
+      entry.promise.catch(() => this.faces.delete(key));
       this.faces.set(key, entry);
     }
     entry.used = performance.now();
@@ -509,7 +493,7 @@ export class Space {
     if (sharp.length <= this.maxSharp) return;
     sharp.sort((a, b) => a[1].used - b[1].used);
     for (const [key, e] of sharp.slice(0, sharp.length - this.maxSharp)) {
-      e.textures.forEach((t) => t.dispose());
+      e.textures.forEach(dropTexture);
       this.faces.delete(key);
     }
   }

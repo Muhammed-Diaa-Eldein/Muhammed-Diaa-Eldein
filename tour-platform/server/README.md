@@ -16,7 +16,7 @@ Everything it writes goes into one data folder that you choose.
 Run on Linux, with made-up data (the pipeline's simulator and the sample
 apartment):
 
-- 163 automated tests (`python -m pytest tests`), against a real running
+- 201 automated tests (`python -m pytest tests`), against a real running
   server each time.
 - One browser run in Chromium (`python tests/browser/run.py`): an owner signs
   in on a built tour, adds a note, reloads and sees it; a signed-out visitor
@@ -35,7 +35,8 @@ Not run, and to be checked on the real setup:
   on Windows. `start-server.bat` in particular is untested. The one place that
   behaves differently on Windows is swapping a rebuilt tour into place while a
   visitor has one of its files open; the code waits and retries, then falls
-  back to copying the new files over the old ones. That path has not been run.
+  back to copying the new files over the old ones. That path has been run only
+  on Linux, in a test that pretends the folder cannot be moved.
 - **The phone app on a phone.** Its upload code has been run against this
   server (`app-android`, `RealOfficeServerTest`: a cut upload resumed, a
   changed `job.json` replaced, `sent` answered what was missing, and with a
@@ -118,6 +119,43 @@ A visitor link is unlisted, not secret: it is not shown anywhere and search
 engines are told not to index it, but anyone who has it or guesses the client
 and apartment names can open the tour.
 
+### Tour files and caching
+
+A tour is hundreds of picture files. So that a returning visitor does not ask
+about each one again, every build of a tour has its own address, and what is at
+that address never changes:
+
+| Address | What | The browser |
+|---|---|---|
+| `/t/<client>/<apartment>/` | The page. `data-tour="b/<build id>/"` on its `<html>` tag says where the files of the live build are | Asks every time |
+| `/t/<client>/<apartment>/b/<build id>/<file>` | A file of that build | Keeps it for a year |
+| `/t/<client>/<apartment>/b/<build id>/annotations.json` | What the owner has added, always the newest | Asks every time |
+| `/t/<client>/<apartment>/tour/<file>` | The same file of whichever build is live. For links made earlier, and for link previews | Asks every time |
+| `/viewer/...` | The viewer's scripts and styles | Asks every time |
+
+"Asks every time" costs a short question; the file is sent again only when it
+has changed.
+
+- **The build id** is 12 letters and digits worked out from what `tour.json`
+  says and when it was written. Nothing is stored, so tours built before this
+  existed have one too, and it stays the same after a restart.
+- **After a rebuild** the page points at the new id. The build it replaced
+  moves to `previous/` and keeps its address, so a visitor who has the page
+  open goes on seeing the apartment they started in. Two builds are kept: the
+  next rebuild removes the older one. Each tour that has been rebuilt therefore
+  takes about twice its size on the disk.
+- **An id that is no longer there** answers `410`. A file that is not in the
+  build, or a tour that does not exist, answers `404`. Both say `no-store`.
+- **Deleting a tour** by hand from `tours/` closes its earlier build as well;
+  the leftover folder in `previous/` is removed the next time the server starts
+  or the tour is built. To take something out of a tour for good (a photo that
+  should not be there), rebuild it and then delete the tour's folder in
+  `previous/`. Browsers that have already opened it may keep their copy.
+- **A file added to a finished tour by hand** is newer than its `tour.json`.
+  Browsers ask about it every time, because it may be changed again.
+- Pages, scripts, styles and JSON are sent compressed (gzip). Pictures and
+  models are compressed already and are sent as they are.
+
 ### What changes in the viewer
 
 When this server serves the viewer it adds
@@ -144,6 +182,7 @@ runs and the viewer behaves as before.
 <data>/
   jobs/<client>/<apartment>/      what the field uploaded
   tours/<client>/<apartment>/     the built tours; annotations.json here is what the owner saved
+  previous/<client>/<apartment>/  the build before the live one, for pages that were opened before the rebuild
   history/<client>/<apartment>/   the last 20 saved versions of each tour's annotations, and saves.log (who, when)
   logs/<client>/<apartment>/      one log file per build
   work/                           scratch space for the build in progress
@@ -162,7 +201,15 @@ you want from `history/<client>/<apartment>/` over
 `tours/<client>/<apartment>/annotations.json`.
 
 A job or tour folder copied into `jobs/` or `tours/` by hand is picked up
-the next time the Jobs page is opened.
+the next time the Jobs page is opened. Copy it in a way that keeps the files'
+dates (Windows Explorer does, `cp -a` on Linux); otherwise the tour works but
+returning visitors ask about its files again.
+
+Do not build straight into a folder under `tours/`, and do not copy a new tour
+over an old one there: a page that is open at that moment would get some files
+of each. "Build again" on the Jobs page does it safely. Putting a Gaussian
+splat into a live tour (`python -m mantis_tour.splat import`) is fine; pages
+that were open at the time have to be opened again.
 
 ## How it works
 
@@ -189,7 +236,8 @@ the next time the Jobs page is opened.
   queue is the `jobs` table, so it is still there after a restart. A build
   writes into `work/` and replaces the live tour only when it has finished,
   so a failed build leaves the old tour as it was, and a rebuild keeps the
-  owner's `annotations.json`. A build is stopped after 12 hours.
+  owner's `annotations.json`. The replaced build is kept until the next one
+  (see "Tour files and caching"). A build is stopped after 12 hours.
 - **Annotations** carry a revision (a short hash of the saved file). A save
   must name the revision it started from. Links typed by owners are made into
   web addresses (`www.example.com` becomes `https://www.example.com`), which

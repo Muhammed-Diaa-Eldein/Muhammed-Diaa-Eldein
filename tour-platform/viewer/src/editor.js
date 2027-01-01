@@ -85,13 +85,13 @@ export class Editor {
   }
 
   /** The owner clicked a surface while placing a note. */
-  notePlaced(position, panoId) {
+  notePlaced(position, panoId, normal) {
     const { notes } = this.host;
     if (this.moving) {
-      notes.updateNote(this.moving, { position, pano: panoId });
+      notes.updateNote(this.moving, { position, normal, pano: panoId });
       this.selected = this.moving;
     } else {
-      this.selected = notes.addNote({ position, pano: panoId }).id;
+      this.selected = notes.addNote({ position, normal, pano: panoId }).id;
     }
     this.moving = null;
     this.host.setTool(null);

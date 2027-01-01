@@ -19,6 +19,7 @@ Needs the `open3d`, `scipy` and `xatlas` packages.
 
 from __future__ import annotations
 
+import gzip
 from pathlib import Path
 
 import numpy as np
@@ -350,49 +351,152 @@ def bake_texture(vertices: np.ndarray, triangles: np.ndarray, uv: np.ndarray, pa
 
 # ------------------------------------------------------------------ 5. files
 
-def write_model(out_dir: str | Path, vertices: np.ndarray, triangles: np.ndarray, uv: np.ndarray,
-                texture: Image.Image, *, quality: int = 88) -> dict:
-    """Save the model for the viewer.
+UV_STEPS = 8191          # places on the wrapped picture: half a pixel apart for a 4096 picture
+MODEL_STEPS = 8191       # corner positions are rounded to the longest side / 8191: 1.2 mm in a 10 m flat
 
-    `model.png` is not a picture to look at: it carries the numbers. One pixel is three
-    bytes. First come the corners (x, y, z as 16-bit steps between the bounds: two pixels
-    each), then where each corner sits in the wrapped picture (u, v as 16-bit: two pixels
-    each, last two bytes unused), then the triangles (three pixels each, one corner number
-    per pixel, low byte first).
+
+def _walk_order(triangles: np.ndarray) -> list[int]:
+    """Triangles in an order where each one usually touches the one before, so numbers repeat and pack small."""
+    tris = triangles.tolist()
+    near = [[-1, -1, -1] for _ in tris]
+    open_edge: dict[tuple[int, int], tuple[int, int]] = {}
+    for i, (a, b, c) in enumerate(tris):
+        for k, (x, y) in enumerate(((a, b), (b, c), (c, a))):
+            key = (x, y) if x < y else (y, x)
+            other = open_edge.pop(key, None)
+            if other is None:
+                open_edge[key] = (i, k)
+            else:
+                near[i][k] = other[0]
+                near[other[0]][other[1]] = i
+    done, order = bytearray(len(tris)), []
+    for first in range(len(tris)):
+        stack = [first]
+        while stack:
+            i = stack.pop()
+            while i >= 0 and not done[i]:
+                done[i] = 1
+                order.append(i)
+                free = [j for j in near[i] if j >= 0 and not done[j]]
+                if not free:
+                    break
+                # go first where few ways are left, which keeps the finished area compact
+                free.sort(key=lambda j: sum(1 for q in near[j] if q >= 0 and not done[q]))
+                i = free[0]
+                stack.extend(free[1:])
+    return order
+
+
+def _planes(values: np.ndarray) -> bytes:
+    """Small signed steps as bytes: all low bytes, then all high bytes (nearly all zero)."""
+    v = values.astype(np.int32)
+    two = (((v << 1) ^ (v >> 31)) & 0xFFFF).astype("<u2").view(np.uint8).reshape(-1, 2)
+    return two[:, 0].tobytes() + two[:, 1].tobytes()
+
+
+def write_model(out_dir: str | Path, vertices: np.ndarray, triangles: np.ndarray, uv: np.ndarray,
+                texture: Image.Image, *, quality: int = 84) -> dict:
+    """Save the model for the viewer: `model.bin` (the shape) and `model.webp` (the picture on it).
+
+    `model.bin` is gzip. Inside: for every corner its x, y, z, u, v as a small step from where the
+    triangles before it suggest it should be, then three corner numbers per triangle, counted back
+    from the newest corner. docs/formats.md has the exact layout; the viewer unpacks it in
+    `viewer/src/unpack.js`.
     """
     out_dir = Path(out_dir)
     lo, hi = vertices.min(axis=0), vertices.max(axis=0)
-    span = np.maximum(hi - lo, 1e-6)
-    pos = np.round((vertices - lo) / span * 65535).astype("<u2")
-    tex = np.zeros((len(uv), 3), "<u2")
-    tex[:, :2] = np.round(np.clip(uv, 0, 1) * 65535)
-    idx = triangles.astype("<u4").reshape(-1)
-    corners = np.stack([idx & 255, (idx >> 8) & 255, (idx >> 16) & 255], axis=1).astype(np.uint8)
-    data = np.concatenate([pos.view(np.uint8).reshape(-1), tex.view(np.uint8).reshape(-1), corners.reshape(-1)])
-    width = 2048
-    height = int(np.ceil(len(data) / 3 / width))
-    padded = np.zeros(width * height * 3, np.uint8)
-    padded[:len(data)] = data
-    Image.fromarray(padded.reshape(height, width, 3), "RGB").save(out_dir / "model.png", optimize=True)
-    texture.save(out_dir / "model.jpg", quality=quality, optimize=True)
+    step = max(float((hi - lo).max()), 1e-6) / MODEL_STEPS
+    pos = np.round((vertices - lo) / step).astype(int).tolist()
+    tex = np.round(np.clip(uv, 0, 1) * UV_STEPS).astype(int).tolist()
+    tris = triangles.tolist()
+    number = [-1] * len(vertices)                       # the new number of each corner, in order of first use
+    steps: list[list[int]] = [[], [], [], [], []]
+    back: list[int] = []
+    count, before, last = 0, None, -1
+    for i in _walk_order(triangles):
+        tri = tris[i]
+        for x in tri:
+            if number[x] >= 0:
+                back.append(count - number[x])
+                continue
+            known = [y for y in tri if number[y] >= 0]
+            if len(known) == 2 and before is not None and known[0] in before and known[1] in before:
+                # the corner that completes a parallelogram with the triangle before
+                a, b = known
+                c = next(y for y in before if y != a and y != b)
+                guess = [pos[a][k] + pos[b][k] - pos[c][k] for k in range(3)] + \
+                        [tex[a][k] + tex[b][k] - tex[c][k] for k in range(2)]
+            elif known:
+                guess = pos[known[-1]] + tex[known[-1]]
+            elif last >= 0:
+                guess = pos[last] + tex[last]
+            else:
+                guess = [0] * 5
+            for k, v in enumerate(pos[x] + tex[x]):
+                steps[k].append(v - guess[k])
+            back.append(0)
+            number[x] = count
+            count += 1
+            last = x
+        before = tri
+    counted = np.array(back, "<u4").view(np.uint8).reshape(-1, 4)
+    data = b"".join([_planes(np.array(s, np.int32)) for s in steps] + [counted[:, k].tobytes() for k in range(3)])
+    (out_dir / "model.bin").write_bytes(gzip.compress(data, 9, mtime=0))
+    texture.save(out_dir / "model.webp", "WEBP", quality=quality, method=5)
     return {
-        "file": "model.png", "texture": "model.jpg",
-        "vertices": int(len(vertices)), "triangles": int(len(triangles)),
+        "file": "model.bin", "texture": "model.webp",
+        "vertices": count, "triangles": len(tris),
         "bounds": [[round(float(v), 4) for v in lo], [round(float(v), 4) for v in hi]],
-        "width": width, "height": height, "textureSize": texture.size[0],
+        "origin": [round(float(v), 7) for v in lo], "step": step, "uvSteps": UV_STEPS, "textureSize": texture.size[0],
     }
 
 
 def read_model(out_dir: str | Path, info: dict):
     """Read back what `write_model` wrote: (vertices, triangles, uv)."""
-    raw = np.asarray(Image.open(Path(out_dir) / info["file"]).convert("RGB"), np.uint8).reshape(-1)
+    data = np.frombuffer(gzip.decompress((Path(out_dir) / info["file"]).read_bytes()), np.uint8)
     n, m = info["vertices"], info["triangles"]
-    lo, hi = np.array(info["bounds"][0]), np.array(info["bounds"][1])
-    pos = raw[:n * 6].view("<u2").reshape(n, 3).astype(np.float32) / 65535 * (hi - lo) + lo
-    tex = raw[n * 6:n * 12].view("<u2").reshape(n, 3)[:, :2].astype(np.float32) / 65535
-    c = raw[n * 12:n * 12 + m * 9].reshape(-1, 3).astype(np.int64)
-    tri = (c[:, 0] | (c[:, 1] << 8) | (c[:, 2] << 16)).reshape(m, 3)
-    return pos.astype(np.float32), tri.astype(np.int32), tex
+    steps = []
+    for k in range(5):
+        part = data[k * 2 * n:(k + 1) * 2 * n]
+        v = part[:n].astype(np.int32) | (part[n:].astype(np.int32) << 8)
+        steps.append(((v >> 1) ^ -(v & 1)).tolist())
+    planes = data[10 * n:].reshape(3, 3 * m).astype(np.int64)
+    back = (planes[0] | (planes[1] << 8) | (planes[2] << 16)).tolist()
+    corner: list[list[int]] = []
+    tris: list[list[int]] = []
+    before: list[int] | None = None
+    for i in range(m):
+        raw = back[i * 3:i * 3 + 3]
+        tri = [-1, -1, -1]
+        # which of the three are already known has to be settled first: the guess uses all of them
+        ahead = len(corner)
+        for k, b in enumerate(raw):
+            if b:
+                tri[k] = ahead - b
+            else:
+                ahead += 1
+        for k, b in enumerate(raw):
+            if b:
+                continue
+            x = len(corner)
+            known = [y for y in tri if 0 <= y < x]
+            if len(known) == 2 and before is not None and known[0] in before and known[1] in before:
+                a, c = known
+                o = next(y for y in before if y != a and y != c)
+                guess = [corner[a][j] + corner[c][j] - corner[o][j] for j in range(5)]
+            elif known:
+                guess = corner[known[-1]]
+            elif x:
+                guess = corner[x - 1]
+            else:
+                guess = [0] * 5
+            corner.append([guess[j] + steps[j][x] for j in range(5)])
+            tri[k] = x
+        tris.append(tri)
+        before = tri
+    values = np.array(corner, np.float64)
+    pos = values[:, :3] * info["step"] + np.array(info["origin"])
+    return pos.astype(np.float32), np.array(tris, np.int32), (values[:, 3:] / info["uvSteps"]).astype(np.float32)
 
 
 __all__ = ["MeshError", "build_mesh", "unwrap", "Caster", "depth_from_mesh", "bake_texture",

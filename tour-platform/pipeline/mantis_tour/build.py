@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -37,7 +38,7 @@ from .links import build_links
 from .photos import MatchError, apply_capture, list_photos, match_by_marks, match_by_order, match_by_time, read_marks
 from .rig import Rig
 from .stops import describe, find_stops
-from .tiles import make_tiles
+from .tiles import level_photo, make_tiles
 from .trajectory import read_tum
 
 
@@ -53,8 +54,8 @@ def _find(job: Path, names: list[str]) -> Path | None:
 
 
 def _cut_tiles(job: tuple) -> tuple[int, dict]:
-    index, photo, folder, fmt = job
-    return index, make_tiles(photo, folder, fmt=fmt)
+    index, photo, folder, fmt, turn = job
+    return index, make_tiles(photo, folder, fmt=fmt, turn=turn)
 
 
 def _slug(text: str) -> str:
@@ -130,12 +131,22 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
     rig = Rig.load(_find(job, ["rig.json"]))
     if rig.name == "unmeasured":
         log("  note: no rig.json, so the camera offset is a placeholder (17 cm above the scanner)")
-    positions, headings = [], []
+    positions, headings, turns = [], [], []
     for p in placed:
         pos, heading = rig.camera_pose(p.stop.position, p.stop.rotation)
         positions.append(pos)
         headings.append(heading)
+        turns.append(rig.photo_turn(p.stop.rotation, heading))
     positions = np.array(positions)
+    # Tiles are straightened while they are cut, from the photo itself. Everything that only needs
+    # the look of a photo (cover pictures, the model's colours) uses a smaller straightened copy.
+    upright = [p.path for p in placed]
+    straightened = tempfile.TemporaryDirectory(prefix="mantis-upright-")
+    if any(t is not None for t in turns):
+        log(f"  straightening {sum(t is not None for t in turns)} photos taken with the tripod leaning")
+        for i, turn in enumerate(turns):
+            if turn is not None and not skip_tiles:
+                upright[i] = level_photo(placed[i].path, turn, Path(straightened.name) / f"{i:03d}.jpg")
 
     # 4. the point cloud: floor height, links, floor plan, viewer copy
     out.mkdir(parents=True, exist_ok=True)
@@ -210,8 +221,8 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
             entry["depth"] = write_depth_png(folder / "depth.png", depth)
             entry["view"] = round(open_view(depth, headings[i]), 1)
         if not skip_tiles:
-            tile_jobs.append((len(panos), str(p.path), str(folder), tile_format))
-            with Image.open(p.path) as im:
+            tile_jobs.append((len(panos), str(p.path), str(folder), tile_format, turns[i]))
+            with Image.open(upright[i]) as im:
                 if depth is not None:
                     entry["view"] = round(open_view(depth, headings[i], im), 1)
                 perspective_view(im, headings[i], entry["view"]).save(folder / "thumb.jpg", quality=82)
@@ -229,13 +240,13 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
 
     model_info = None
     if surface is not None and not skip_tiles:
-        shots = [{"position": positions[i], "heading": headings[i], "path": p.path}
-                 for i, p in enumerate(placed)]
+        shots = [{"position": positions[i], "heading": headings[i], "path": upright[i]}
+                 for i in range(len(placed))]
         texture = meshing.bake_texture(*surface, shots, caster, size=texture_size, cloud=cloud, log=log)
         model_info = meshing.write_model(out, *surface, texture)
 
     tour = {
-        "format": "mantis-tour", "version": 3,
+        "format": "mantis-tour", "version": 4,
         "title": meta.get("title", job.name), "client": meta.get("client", ""),
         "builtWith": f"mantis_tour {__version__}",
         "units": "metres", "up": "z",
@@ -253,6 +264,7 @@ def build(job: str | Path, out: str | Path, *, match: str = "auto", clock_offset
             "seconds": round(time.time() - started, 1),
         },
     }
+    straightened.cleanup()
     (out / "tour.json").write_text(json.dumps(tour, indent=1, ensure_ascii=False), encoding="utf-8")
     # What the owner added (notes, names, opening view). A rebuild never overwrites it.
     if (job / "annotations.json").exists() and not (out / "annotations.json").exists():

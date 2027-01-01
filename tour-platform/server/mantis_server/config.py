@@ -29,6 +29,8 @@ class Settings:
     login_tries_per_address: int = 30    # ... and from one address ...
     login_window: float = 15 * 60        # ... within this many seconds
     history_versions: int = 20
+    # the live build of a tour counts as one; the others are for pages that were opened before it
+    keep_builds: int = 2
 
     def __post_init__(self):
         self.data = Path(self.data).resolve()
@@ -40,6 +42,8 @@ class Settings:
     def jobs_dir(self) -> Path: return self.data / "jobs"
     @property
     def tours_dir(self) -> Path: return self.data / "tours"
+    @property
+    def previous_dir(self) -> Path: return self.data / "previous"
     @property
     def logs_dir(self) -> Path: return self.data / "logs"
     @property

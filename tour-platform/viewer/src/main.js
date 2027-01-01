@@ -4,6 +4,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { PanoLayer, preloadPreview } from './pano.js';
 import { Space, setLod } from './depth.js';
+import { useRenderer } from './pictures.js';
 import { MiniMap } from './minimap.js';
 import { Notes } from './notes.js';
 import { Editor } from './editor.js';
@@ -22,7 +23,10 @@ const LEAF = 0xeef3e6, MANTIS = 0xa6dc5f, AMBER = 0xf2b04a;
 const TAP = coarse ? 'Tap' : 'Click';
 
 const params = new URLSearchParams(location.search);
-let tourUrl = new URL(params.get('tour') || 'tour/', location.href).href;
+const wantsCheck = params.has('test') || location.hash === '#test';      // some hosts pass on only the part after #
+// The server gives every build of a tour its own address, so its files can be kept by the browser for good.
+const buildAddress = document.documentElement.dataset.tour;
+let tourUrl = new URL(params.get('tour') || buildAddress || 'tour/', location.href).href;
 if (!tourUrl.endsWith('/')) tourUrl += '/';
 // The owner's tools open with ?edit. A page can also offer the Visitor / Owner switch to everyone
 // by putting data-mode-switch on <html>, which is how the demo shows both sides.
@@ -37,6 +41,11 @@ let owner = params.has('edit');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(0x000000, 0);
+useRenderer(renderer);
+// A phone may take the graphics memory back while the page is in the background. Everything on
+// screen is gone then, so the page starts again at the same spot.
+canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => location.reload());
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 1000);
@@ -123,6 +132,11 @@ function frame() {
   if (layer && layer.group.visible) layer.update(camera, canvas.height);
   if (incoming && incoming.group.visible) incoming.update(camera, canvas.height);
   if (checkMesh) checkMesh.visible = blend === 0 && !moving;
+  if (cursor.on) {
+    // the ring keeps its size on screen; zoomed right in, a visitor is looking at a detail and it only hides it
+    reticle.scale.setScalar(reticle.userData.size * Math.tan(rad(view.fov) / 2) / Math.tan(rad(36)));
+    reticle.visible = (Boolean(tool) || view.fov > 40) && !moving && mode === 'inside';
+  }
   for (const m of meshesInFlight) setLod(m, camera, canvas.height);
   if (model.visible) for (const m of house.children) if (!m.userData.model) setLod(m, camera, canvas.height);
   renderer.render(scene, camera);
@@ -309,7 +323,7 @@ function moveReticle(event) {
     const dist = cursor.point.distanceTo(eye);
     reticle.position.copy(cursor.point).addScaledVector(cursor.normal, 0.01);
     reticle.quaternion.setFromUnitVectors(_d.set(0, 0, 1), cursor.normal);
-    reticle.scale.setScalar(clamp(dist * 0.035, 0.035, 0.22) * (tool ? 0.55 : 1));
+    reticle.userData.size = clamp(dist * 0.035, 0.035, 0.22) * (tool ? 0.55 : 1);
     const color = tool ? AMBER : LEAF;
     reticle.userData.ring.material.color.set(color);
     reticle.userData.fill.material.color.set(color);
@@ -377,14 +391,51 @@ function arrive(pano, nextLayer) {
   if (!passing) updateWhere();          // a place we only walk through is not announced
   space.depth(pano).then(() => { if (current === pano) { dimHiddenSpots(); invalidate(); } });
   if (checking) showCheck(pano);
-  if (!passing) {
-    // have the neighbours ready, so the next step starts at once
-    const next = linksOf(pano);
-    for (const p of next) { preloadPreview(tourUrl, p); space.depth(p); }
-    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
-    idle(() => { if (current === pano) for (const p of next.slice(0, 3)) space.textures(p, !coarse); });
-  }
+  if (!passing) getReady(pano);
   invalidate();
+}
+
+const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 300));
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const thrifty = Boolean(navigator.connection?.saveData);        // the visitor asked for less data
+
+/**
+ * What to fetch after arriving somewhere, in the order a visitor is likely to need it. What is on
+ * screen comes first; the places one step away next; the model of the whole flat last.
+ */
+async function getReady(pano) {
+  const still = () => current === pano && !moving;
+  while (moving && current === pano) await pause(50);          // called at the last step of a walk
+  for (let i = 0; i < 40 && still() && !layer.status().ready; i++) await pause(100);      // sharp tiles on screen
+  await space.depth(pano);
+  // the model is for the whole visit, so it is fetched even when the visitor has already moved on
+  if (tour.model && !thrifty) setTimeout(() => idle(() => space.model(tour.model).then(() => idle(warmUp))), still() ? 400 : 0);
+  if (!still()) return;
+  const near = linksOf(pano)
+    .map((p) => [p, Math.hypot(p.position[0] - pano.position[0], p.position[1] - pano.position[1])])
+    .sort((p, q) => p[1] - q[1]).slice(0, thrifty ? 1 : 4).map(([p]) => p);
+  for (const p of near) { preloadPreview(tourUrl, p); space.depth(p); }
+  await Promise.all(near.map((p) => space.depth(p)));
+  if (!still()) return;
+  for (const p of near.slice(0, 2)) {
+    if (!still() || thrifty) return;
+    await new Promise((done) => idle(done));
+    await space.textures(p, true).catch(() => {});
+  }
+}
+
+/** The first walk would otherwise wait while the graphics card prepares the program that draws it. */
+let warmed = null;
+async function warmUp() {
+  const solid = space.modelReady, depth = space.depthNow(current);
+  if (warmed || !solid || !depth) return;
+  const faces = await space.textures(current, true).catch(() => null);
+  if (!faces || warmed) return;
+  const part = { pano: current, depth, faces };
+  warmed = space.walkMesh(solid, part, part);          // kept, so the program stays ready
+  warmed.material.transparent = true;                  // as in a walk: this is part of which program it is
+  if (renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(warmed, camera, scene);
+  else renderer.compile(warmed, camera, scene);
 }
 
 function newLayer(pano) {
@@ -404,12 +455,28 @@ function walkPair(solid, a, b) {
   return walk;
 }
 
+/** The pictures to walk with: the sharp set if it is here or nearly here, otherwise the small one. */
+async function walkPictures(pano, patience = 350) {
+  const sharp = space.textures(pano, true).catch(() => null);
+  const got = await Promise.race([sharp, pause(patience).then(() => null)]);
+  return got ?? space.textures(pano, false);
+}
+
 async function hop(pano, { ease = true, ms: wantMs = null, onStep = null, ready = null } = {}) {
   const from = current, fromLayer = layer;
+  const slow = ready ? 0 : setTimeout(() => hint('Loading the next place'), 600);
   const next = ready?.layer ?? newLayer(pano);
-  const previewReady = ready ? null : next.loadPreview();
-  const [dA, dB, fA, fB] = await Promise.all([
-    space.depth(from), space.depth(pano), space.textures(from, !coarse), space.textures(pano, !coarse), previewReady]);
+  const pictures = (p) => (ready ? space.textures(p, !coarse) : walkPictures(p));
+  let got;
+  try {
+    got = await Promise.all([space.depth(from), space.depth(pano), pictures(from), pictures(pano), ready ? null : next.loadPreview()]);
+  } catch (err) {
+    if (!ready) next.dispose();
+    throw err;
+  } finally {
+    if (slow) { clearTimeout(slow); if (hintEl.textContent === 'Loading the next place') hint(''); }
+  }
+  const [dA, dB, fA, fB] = got;
   const p0 = eye.clone(), p1 = new THREE.Vector3().fromArray(pano.position);
   const ms = wantMs ?? clamp(520 + p0.distanceTo(p1) * 130, 600, 1150);
   incoming = next;
@@ -493,7 +560,7 @@ async function hop(pano, { ease = true, ms: wantMs = null, onStep = null, ready 
 function beginMove() {
   moving = true;
   setHover(null);
-  reticle.visible = false;
+  cursor.on = reticle.visible = false;
   closeCard();
 }
 
@@ -501,8 +568,15 @@ function beginMove() {
 async function walkTo(pano) {
   if (moving || pano === current || mode !== 'inside') return;
   beginMove();
-  await hop(pano);
-  moving = false;
+  try { await hop(pano); } catch (err) { stayed(err); } finally { moving = false; }
+}
+
+/** The pictures of the next place did not arrive: stay here, say why, and leave everything working. */
+function stayed(err) {
+  console.warn('That place could not be loaded:', err);
+  stopPlaying();
+  hint(navigator.onLine === false ? 'You are offline. Connect to the internet to go on.'
+    : 'That place did not load. Check the connection and try again.', 5000);
 }
 
 /** The walkable way to a photo that is not next door, if it is short enough to be worth walking. */
@@ -538,10 +612,11 @@ async function walkAlong(path, { face = true } = {}) {
   const layers = path.map((p) => newLayer(p));
   const loaded = Promise.all([
     Promise.all(chain.map((p) => space.depth(p))),
-    Promise.all(chain.map((p) => space.textures(p, !coarse))),
+    Promise.all(chain.map((p) => space.textures(p, !coarse))),      // five sharp sets at once are too much for a phone
     ...layers.map((l) => l.loadPreview()),
   ]);
-  const got = await Promise.race([loaded, new Promise((r) => setTimeout(r, 900, null))]);
+  loaded.catch(() => {});
+  const got = await Promise.race([loaded.catch(() => null), pause(900).then(() => null)]);
   const solid = space.modelReady;
   if (!got || !solid || got[0].some((d) => !d)) {
     for (const l of layers) l.dispose();
@@ -610,7 +685,8 @@ async function jumpTo(pano, { face = true } = {}) {
   if (moving || pano === current) return;
   beginMove();
   const next = newLayer(pano);
-  await next.loadPreview();
+  const faces = await next.loadPreview();
+  if (!faces) { next.dispose(); moving = false; stayed('no pictures'); return; }
   if (!reduceMotion) freeze();
   if (face) { view.yaw = pano.view ?? pano.heading; view.pitch = 0; }
   arrive(pano, next);
@@ -659,19 +735,31 @@ let houseBuilt = null;
 const ceiling = () => tour.ceilingZ ?? tour.floorZ + 2.6;
 let planWalls = null;
 
+/** Put the surface model in the dollhouse. Asked again on every visit to it, in case it failed to load before. */
+let modelLost = false;
+const NO_MODEL = 'The model did not load. Check the connection, go inside and open it again.';
+function addModel() {
+  modelLost = false;
+  if (!tour.model || house.children.some((m) => m.userData.model)) return;
+  if (!space.modelReady) hint('Loading the model');
+  space.model(tour.model).then((solid) => {
+    if (!solid) {
+      modelLost = true;
+      if (mode !== 'inside') hint(NO_MODEL, 6000);
+      return;
+    }
+    if (house.children.some((m) => m.userData.model)) return;
+    house.add(space.houseMesh(solid));
+    if (mode !== 'inside' && hintEl.textContent === 'Loading the model') hint('');
+    invalidate();
+  });
+}
+
 function buildHouse() {
+  addModel();
   if (houseBuilt) return houseBuilt;
   const list = tour.model ? [] : tour.panos.filter((p) => p.depth);
   let done = 0;
-  if (tour.model) {
-    if (mode !== 'inside') hint('Loading the model');
-    space.model(tour.model).then((solid) => {
-      if (!solid) return;
-      house.add(space.houseMesh(solid));
-      if (mode !== 'inside') hint('');
-      invalidate();
-    });
-  }
   houseBuilt = Promise.all(list.map(async (pano) => {
     const [depth, faces] = await Promise.all([space.depth(pano), space.textures(pano, false)]);
     if (!depth) return;
@@ -722,7 +810,7 @@ function buildHouse() {
 /** The model painted with the photo the visitor stands in: makes leaving and entering a photo seamless. */
 async function photoOnModel(pano) {
   const solid = tour.model ? await space.model(tour.model) : null;
-  const [depth, faces] = await Promise.all([space.depth(pano), space.textures(pano, !coarse)]);
+  const [depth, faces] = await Promise.all([space.depth(pano), walkPictures(pano)]);
   if (!solid || !depth) return null;
   const part = { pano, depth, faces };
   const mesh = space.walkMesh(solid, part, part);
@@ -809,7 +897,7 @@ async function setMode(next) {
   setTool(null);
   moving = true;
   setHover(null);
-  reticle.visible = false;
+  cursor.on = reticle.visible = false;
   closeCard();
   const wasInside = mode === 'inside';
   mode = next;
@@ -821,7 +909,7 @@ async function setMode(next) {
     // fly out backwards from where the visitor is looking
     if (next === 'doll') to.az = view.yaw + 180 + 25;
     Object.assign(orbit, to);
-    const over = reduceMotion ? null : await photoOnModel(current);
+    const over = reduceMotion ? null : await photoOnModel(current).catch(() => null);
     model.visible = true;
     layer.group.visible = false;
     hotspots.visible = false;
@@ -848,7 +936,8 @@ async function setMode(next) {
   buildMarkers();
   markers.visible = true;
   moving = false;
-  hint(next === 'doll' ? `Drag to turn the model. ${TAP} a spot to stand there.` : `${TAP} a spot to stand there.`, 4200);
+  if (modelLost) hint(NO_MODEL, 6000);
+  else hint(next === 'doll' ? `Drag to turn the model. ${TAP} a spot to stand there.` : `${TAP} a spot to stand there.`, 4200);
   invalidate();
 }
 
@@ -863,7 +952,16 @@ async function enter(pano) {
   if (planWalls) planWalls.visible = false;
   if (pano !== current || !layer) {
     const next = newLayer(pano);
-    await next.loadPreview();
+    const faces = await next.loadPreview();
+    if (!faces && layer) {                 // stay with the model, which is all here
+      next.dispose();
+      markers.visible = true;
+      if (planWalls) planWalls.visible = mode === 'plan';
+      moving = false;
+      stayed('no pictures');
+      invalidate();
+      return;
+    }
     arrive(pano, next);
   }
   layer.group.visible = false;
@@ -875,7 +973,7 @@ async function enter(pano) {
   mode = 'inside';
   syncViewButtons();
   updateWhere();
-  const over = reduceMotion ? null : await photoOnModel(pano);
+  const over = reduceMotion ? null : await photoOnModel(pano).catch(() => null);
   if (over) over.material.uniforms.opacity.value = 0;
   await tween(1150, (t) => {
     blend = 1 - t;
@@ -907,16 +1005,38 @@ function buildPins() {
     el.innerHTML = '<span></span>';
     el.addEventListener('click', (e) => { e.stopPropagation(); showNote(note.id); });
     pins.append(el);
-    pinEls.set(note.id, { el, at: new THREE.Vector3().fromArray(note.position), note });
+    const normal = Array.isArray(note.normal) ? new THREE.Vector3().fromArray(note.normal) : null;
+    pinEls.set(note.id, { el, at: new THREE.Vector3().fromArray(note.position), normal, note, from: null, seen: true });
   }
   invalidate();
+}
+
+/** Which way the surface under a note faces. Older notes do not say, so the photo they were made in is asked. */
+function pinNormal(pin) {
+  if (pin.normal) return pin.normal;
+  const pano = byId.get(pin.note.pano), depth = pano && space.depthNow(pano);
+  if (!depth) return null;
+  const point = new THREE.Vector3(), normal = new THREE.Vector3();
+  const dir = pin.at.clone().sub(depth.origin), d = dir.length();
+  if (Math.abs(depth.hit(dir.divideScalar(d), point, normal) - d) < 0.1) pin.normal = normal;
+  return pin.normal;
+}
+
+/** Whether a note can be seen depends only on the photo, so it is worked out once per photo. */
+function pinSeen(pin, depth) {
+  if (pin.from !== depth || !pin.normal) {
+    const normal = pinNormal(pin);
+    pin.seen = normal ? depth.seesOn(pin.at, normal) : depth.sees(pin.at, 0.06, 0.02);
+    pin.from = depth;
+  }
+  return pin.seen;
 }
 
 function placePins() {
   const depth = current && space.depthNow(current);
   for (const [id, pin] of pinEls) {
     let at = moving && mode === 'inside' ? null : project(pin.at);
-    if (at && mode === 'inside' && depth && !depth.sees(pin.at)) at = null;
+    if (at && mode === 'inside' && current.depth && (!depth || !pinSeen(pin, depth))) at = null;     // not before it is known
     pin.el.style.display = at ? '' : 'none';
     if (at) pin.el.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
     pin.el.classList.toggle('open', id === openNote);
@@ -1089,7 +1209,7 @@ canvas.addEventListener('pointerdown', (e) => {
     travelled = 0;
     dragging = true;
     spin.last = performance.now();
-    reticle.visible = false;
+    cursor.on = reticle.visible = false;
   } else if (pointers.size === 2) {
     const [p, q] = [...pointers.values()];
     pinchStart = Math.hypot(p[0] - q[0], p[1] - q[1]);
@@ -1154,7 +1274,7 @@ function endPointer(e) {
 }
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
-canvas.addEventListener('pointerleave', () => { if (!dragging) { setHover(null); reticle.visible = false; invalidate(); } });
+canvas.addEventListener('pointerleave', () => { if (!dragging) { setHover(null); cursor.on = reticle.visible = false; invalidate(); } });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 function click(event) {
@@ -1181,7 +1301,7 @@ function click(event) {
     const point = new THREE.Vector3(), normal = new THREE.Vector3();
     if (!surfaceAt(event, point, normal)) { hint('The 3D scan of this spot is still loading.', 2500); return; }
     point.addScaledVector(normal, 0.02);
-    editor.notePlaced(point.toArray().map((v) => +v.toFixed(3)), current.id);
+    editor.notePlaced(point.toArray().map((v) => +v.toFixed(3)), current.id, normal.toArray().map((v) => +v.toFixed(4)));
     return;
   }
   const spot = spotAt(event);
@@ -1261,6 +1381,10 @@ async function play() {
   $('playBtn').querySelector('use').setAttribute('href', '#i-pause');
   $('playBtn').setAttribute('aria-label', 'Pause the tour');
   while (playing) {
+    // a slow pan across the best part of each place, rather than whatever wall the walk ended at
+    const from = view.yaw, dy = (((current.view ?? current.heading) + 27 - from + 540) % 360) - 180;
+    const p0 = view.pitch;
+    await tween(clamp(Math.abs(dy) * 14, 300, 1800), (t) => { if (playing) { view.yaw = from + dy * t; view.pitch = p0 * (1 - t); } });
     await new Promise((resolve) => {
       const t0 = performance.now();
       let last = t0;
@@ -1328,7 +1452,8 @@ $('insideBtn').addEventListener('click', () => setMode('inside'));
 // A trained Gaussian splat of the place, when the office has added one, opens on its own page.
 $('splatBtn').addEventListener('click', () => {
   const page = new URL('../splat.html', import.meta.url);
-  page.searchParams.set('tour', new URL(tourUrl).pathname);
+  // the plain address always shows the live tour, so a saved link outlives a rebuild
+  page.searchParams.set('tour', buildAddress ? new URL('tour/', location.href).pathname : new URL(tourUrl).pathname);
   page.searchParams.set('back', location.pathname + location.search);
   if (current) page.hash = encodeURIComponent(current.id);
   location.href = page.href;
@@ -1368,7 +1493,7 @@ new ResizeObserver(invalidate).observe(canvas);
 
 // -------------------------------------------------------------------- start
 
-let introRaf = 0;
+let introRaf = 0, firstView = 0;
 
 function showIntro() {
   const details = notes.data.details;
@@ -1455,10 +1580,11 @@ function fail(title, body) {
 async function boot(carried = {}) {
   let response;
   try {
-    response = await fetch(`${tourUrl}tour.json`, { cache: 'no-cache' });
+    response = await fetch(`${tourUrl}tour.json`, { cache: buildAddress ? 'default' : 'no-cache' });
   } catch {
     response = null;
   }
+  if (response?.status === 410) { location.reload(); return; }        // this build was replaced a moment ago
   if (!response || !response.ok) {
     fail('This tour could not be opened', 'The tour file is missing or the address is wrong. Check the link and try again.');
     return;
@@ -1475,7 +1601,6 @@ async function boot(carried = {}) {
   if (carried.owner && canSwitchMode) owner = true;
   hot?.snapshot?.(() => ({ draft: notes.draft ? notes.data : null, owner }));
   space = new Space(tourUrl, renderer);
-  if (tour.model) setTimeout(() => space.model(tour.model), 800);      // fetched early, so the first walk can use it
   document.title = `${notes.title(tour)} · Mantis Tours`;
 
   const first = applyStart();
@@ -1504,6 +1629,7 @@ async function boot(carried = {}) {
 
   const next = newLayer(pano);
   await next.loadPreview();
+  firstView = performance.now();
   arrive(pano, next);
   refresh();
   syncViewButtons();
@@ -1519,7 +1645,55 @@ async function boot(carried = {}) {
   else if (linked) start();
   else showIntro();
   invalidate();
+  if (wantsCheck) import('./selfcheck.js').then((m) => m.openSelfCheck(checkTools()));
 }
 
-const hot = window.claude?.hot;
+/** What the self-check may do: the same things a visitor can, and read back what came of it. */
+function checkTools() {
+  const turnBy = (dy, dp, df, ms) => {
+    const y0 = view.yaw, p0 = view.pitch, f0 = view.fov;
+    return tween(ms, (t) => { view.yaw = y0 + dy * t; view.pitch = p0 + dp * t; view.fov = f0 * (df / f0) ** t; });
+  };
+  const around = (a) => ((a + 540) % 360) - 180;
+  const closest = () => clamp(deg(2 * Math.atan(canvas.height / (current.tiles.levels.at(-1).faceSize * 1.6))), 12, 28);
+  let came = null;
+  return {
+    firstView,
+    hasModel: Boolean(tour.model),
+    start,
+    inside: () => (mode === 'inside' ? null : enter(current)),
+    status: () => layer && { ...layer.status(), top: current.tiles.levels.at(-1).faceSize, fov: view.fov,
+      photo: [current.tiles.sourceWidth, current.tiles.sourceHeight] },
+    turn: (angle, ms) => turnBy(angle, 0, view.fov, ms),
+    look: (yaw, pitch) => turnBy(around(yaw - view.yaw), pitch - view.pitch, view.fov, 700),
+    zoomTo: (wide, ms) => turnBy(0, 0, wide ? 72 : closest(), ms),
+    /** Something worth zooming in on: the nearest note, or straight ahead. */
+    detailSpot() {
+      const depth = space.depthNow(current);
+      let best = null;
+      for (const pin of pinEls.values()) {
+        if (!depth || !pinSeen(pin, depth)) continue;
+        const d = pin.at.clone().sub(eye), far = d.length();
+        if (!best || far < best.far) best = { far, yaw: deg(Math.atan2(d.y, d.x)), pitch: deg(Math.asin(d.z / far)) - 6 };
+      }
+      return best ?? { yaw: view.yaw, pitch: 0 };
+    },
+    nextDoor() {
+      const list = linksOf(current);
+      const next = list.find((p) => p !== came && p !== current) ?? list[0];
+      if (!next) return null;
+      const yaw = deg(Math.atan2(next.position[1] - eye.y, next.position[0] - eye.x));
+      return { yaw, go: () => { came = current; return walkTo(next); } };
+    },
+    async offSpot() {
+      invalidate();                          // the camera is put in place when the next frame is drawn
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      return Math.hypot(...current.position.map((v, i) => v - camera.position.getComponent(i)));
+    },
+    async dollhouse() { await setMode('doll'); return mode === 'doll' && house.children.length > 0; },
+    brokenTiles: () => layer.failed.size,
+  };
+}
+
+const hot = window.mantisHost?.hot;        // set by pages that embed the viewer and can carry its state over a reload
 if (hot?.ready) hot.ready((data) => boot(data || {})); else boot(hot?.data ?? {});

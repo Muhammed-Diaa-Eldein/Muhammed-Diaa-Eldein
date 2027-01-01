@@ -32,7 +32,8 @@ function tidy(raw) {
 export class Notes {
   constructor(tourUrl) {
     this.tourUrl = tourUrl;
-    this.key = `mantis-tour:${new URL(tourUrl).pathname}`;
+    // on the server the tour's address changes with every build; unsent edits must still be found after one
+    this.key = `mantis-tour:${SERVER ? location.pathname : new URL(tourUrl).pathname}`;
     this.data = EMPTY();
     this.published = EMPTY();
     this.draft = false;              // true when this browser holds edits newer than the published file

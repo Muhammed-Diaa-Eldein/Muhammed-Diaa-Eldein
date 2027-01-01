@@ -4,10 +4,15 @@ The queue is the jobs table (status `queued`, oldest first), so it is still
 there after a restart. Each build writes into a scratch folder and takes the
 place of the live tour only when it has finished, so a build that fails, or a
 visitor who arrives halfway, never meets a half-written tour.
+
+Each build has an id, which is part of the address of its files. The build it
+replaces is kept for a while under `previous/`, so a page that was opened
+before the rebuild goes on finding the files it started with.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -47,6 +52,27 @@ def _retry(action, tries: int = 8, pause: float = 0.75):
             time.sleep(pause)
 
 
+def read_build(folder: Path) -> tuple[str, bytes, os.stat_result] | None:
+    """The id of the build in this folder, with its tour.json. None when there is no tour.
+
+    The id comes from what tour.json says and when it was written. Nothing has to be stored, so
+    tours made before there were ids have one too. The time is needed: putting a better splat into
+    a finished tour writes tour.json again with the same words in it.
+    """
+    tour_file = folder / "tour.json"
+    try:
+        for _ in range(5):
+            before = tour_file.stat()
+            raw = tour_file.read_bytes()
+            after = tour_file.stat()
+            if (before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size):
+                break                         # nobody wrote to it while it was being read
+            time.sleep(0.02)
+    except OSError:
+        return None
+    return hashlib.sha256(b"%d\n" % after.st_mtime_ns + raw).hexdigest()[:12], raw, after
+
+
 class BuildQueue:
     def __init__(self, settings: Settings, db: Database, annotations: AnnotationStore):
         self.settings, self.db, self.annotations = settings, db, annotations
@@ -57,6 +83,8 @@ class BuildQueue:
         self._running: tuple[str, str] | None = None
         self._process: subprocess.Popen | None = None
         self._cancel = False                 # someone pressed Stop on the build that is running
+        # held for the moment in which one build's folder takes the place of another's
+        self.swapping = threading.Lock()
 
     # ---------------------------------------------------------------- control
 
@@ -111,11 +139,28 @@ class BuildQueue:
     # ------------------------------------------------------------------- work
 
     def _sweep(self) -> None:
-        """Remove scratch folders left by a build that was cut short."""
+        """Remove scratch folders left by a build that was cut short, and builds kept longer than needed."""
         for folder in self.settings.work_dir.glob("*"):
             shutil.rmtree(folder, ignore_errors=True)
-        for folder in self.settings.tours_dir.glob("*/.old-*"):
+        for folder in self.settings.tours_dir.glob("*/.old-*"):      # made by earlier versions of this server
             shutil.rmtree(folder, ignore_errors=True)
+        for folder in self.settings.previous_dir.glob("*/*"):
+            if (self.settings.tours_dir / folder.parent.name / folder.name / "tour.json").is_file():
+                self._prune(folder)
+            else:                             # the tour was deleted by hand
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def _prune(self, folder: Path) -> None:
+        """Keep the newest earlier builds of one tour and remove the rest."""
+        def built(build: Path) -> float:
+            try:
+                return (build / "tour.json").stat().st_mtime
+            except OSError:
+                return 0.0                    # half removed already
+
+        builds = sorted(folder.glob("*"), key=built, reverse=True)
+        for build in builds[max(0, self.settings.keep_builds - 1):]:
+            shutil.rmtree(build, ignore_errors=True)
 
     def _loop(self) -> None:
         while not self._closing:
@@ -268,24 +313,42 @@ class BuildQueue:
     def _publish(self, staged: Path, live: Path, client: str, apartment: str) -> None:
         """Put the finished tour where visitors open it, keeping what the owner has added."""
         live.parent.mkdir(parents=True, exist_ok=True)
+        previous = self.settings.previous_dir / client / apartment
         with self.annotations.lock:
             if not live.exists():
+                shutil.rmtree(previous, ignore_errors=True)      # the tour was deleted by hand: so are its earlier builds
                 _retry(lambda: os.replace(staged, live))
                 return
             kept = live / "annotations.json"
             if kept.exists():
                 shutil.copy2(kept, staged / "annotations.json")
-            old = live.parent / f".old-{uuid.uuid4().hex[:8]}-{apartment}"
+            current = read_build(live)
+            # without a tour.json no page can have been opened on it, and it goes with the scratch folder
+            old = previous / current[0] if current else staged.parent / "old"
+            shutil.rmtree(old, ignore_errors=True)
+            old.parent.mkdir(parents=True, exist_ok=True)
+
+            def swap() -> None:
+                with self.swapping:
+                    os.replace(live, old)
+                    try:
+                        os.replace(staged, live)
+                    except OSError:
+                        os.replace(old, live)     # put the old tour back rather than leave nothing
+                        raise
+
             try:
-                _retry(lambda: os.replace(live, old))
+                _retry(swap)
             except PermissionError:
                 # a file in the live tour is held open and Windows will not move the folder:
-                # copy the new files over the old ones instead
-                shutil.copytree(staged, live, dirs_exist_ok=True)
-                return
-            try:
-                os.replace(staged, live)
-            except OSError:
-                os.replace(old, live)         # put the old tour back rather than leave nothing
-                raise
-        shutil.rmtree(old, ignore_errors=True)
+                # copy the old build aside, then the new files over the old ones
+                spare = staged.parent / "spare"
+                shutil.copytree(live, spare)
+                os.replace(spare, old)
+                # tour.json goes last and in one step. Until then the new files are newer than it,
+                # and the server does not let browsers keep those.
+                shutil.copytree(staged, live, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tour.json"))
+                fresh = live / ".tour.json.new"
+                shutil.copy2(staged / "tour.json", fresh)
+                _retry(lambda: os.replace(fresh, live / "tour.json"))
+        self._prune(previous)
